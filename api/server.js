@@ -16,7 +16,7 @@ import { prepareDatabase } from './rules/index.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.argv.includes('--dev');
 const demo = dev || process.env.ERP_DEMO === '1';
-const port = Number(process.env.PORT) || 3000;
+const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST || '127.0.0.1';
 // The demo and real data never share a folder.
 const dataDir = path.resolve(root, process.env.ERP_DATA_DIR || (demo ? 'data/demo' : 'data/plant'));
@@ -40,7 +40,7 @@ if (dev) {
 
 const server = app.listen(port, host, (err) => {
   if (err) throw err;
-  console.log(`Plant ERP is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}${demo ? ' with demo data' : ''}`);
+  console.log(`Plant ERP is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${server.address().port}${demo ? ' with demo data' : ''}`);
 });
 
 function stop() {

@@ -21,7 +21,7 @@ const forRole = (user, data) => (user.role === 'Manager' ? data : withoutCosts(d
 function overview({ query, user }) {
   const { sales, ...plant } = rules.getDashboardData(query.range || 'today');
   const data = { ...plant, qc: rules.qcPendingCounts() };
-  return user.role === 'Manager' ? { ...data, sales, dashboards: rules.getDashboards() } : withoutCosts(data);
+  return user.role === 'Manager' ? { ...data, sales } : withoutCosts(data);
 }
 
 // The report is stored first and the decision second; if the decision is refused, the file goes again.

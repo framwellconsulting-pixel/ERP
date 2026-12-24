@@ -1,7 +1,7 @@
 // Purchase orders, goods receipts and bills of materials.
 import { rows, row, run, transaction } from '../db.js';
 import {
-  QC_TAG, MATERIALS, materialInfo, round2, nowStamp, nextDocNo, yearly, checkDate, lineAmount
+  QC_TAG, MATERIALS, materialInfo, round2, nowStamp, nextDocNo, yearly, checkDate, lineAmount, lotNumber
 } from './common.js';
 import {
   latestRate, latestPurchaseRate, availableStock, qcReservedMt, tankSpace, spaceError, underQcSpotQty, onOrderQty,
@@ -56,10 +56,7 @@ function insertBomComponents(bomId, components) {
 
 export const nextGrnNo = () => nextDocNo('goods_receipts', 'grn_no', yearly('GRN'), 409);
 
-// LOT-BIT-261225-512: material, receipt date with the year, and the end of the receipt number.
-export function lotNoFor(material, grnNo) {
-  return `LOT-${materialInfo(material).code}-${nowStamp().slice(2, 10).replace(/-/g, '')}-${grnNo.slice(-3)}`;
-}
+export const lotNoFor = (material, grnNo) => lotNumber(material, grnNo, nowStamp());
 
 export function getGrnContext(draftId) {
   const suppliers = rows('SELECT * FROM suppliers ORDER BY name');

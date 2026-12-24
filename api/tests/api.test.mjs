@@ -133,12 +133,11 @@ test('the Operator overview has stock and production but no sales or costs', asy
   const mine = (await operator('GET', '/overview?range=30days')).data;
   assert.ok(mine.tanks.length === 6 && mine.batches.length > 100 && mine.metrics.length === 30);
   assert.equal(mine.sales, undefined);
-  assert.equal(mine.dashboards, undefined);
   for (const list of [mine.batches, mine.filteredBatches, mine.drafts, mine.qcFails]) {
     list.forEach((b) => assert.ok(!('total_raw_cost' in b) && !('cost_per_mt' in b)));
   }
   const full = (await manager('GET', '/overview')).data;
-  assert.ok(full.sales.receivables > 0 && full.batches[0].total_raw_cost >= 0 && Array.isArray(full.dashboards));
+  assert.ok(full.sales.receivables > 0 && full.batches[0].total_raw_cost >= 0);
 });
 
 test('receipt → QC with a report → stock, with the names taken from the logins', async () => {

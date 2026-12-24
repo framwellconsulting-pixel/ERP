@@ -1,0 +1,58 @@
+import { useState } from 'react';
+import { post, useAction } from '../api.js';
+
+const DEMO = ['Operator', 'Manager', 'QC'].map((role) => [role, `${role.toLowerCase()}@petrochem.in`]);
+
+export default function Login({ demo, onSignIn }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, run] = useAction({ onError: (err) => setError(err.message) });
+
+  const submit = (e) => {
+    e.preventDefault();
+    setError('');
+    run(async () => { onSignIn((await post('/login', { email, password })).user); });
+  };
+
+  return (
+    <section className="login-screen">
+      <div className="login-card">
+        <div className="login-brand">
+          <div className="brand-mark">PC</div>
+          <div>
+            <h1>PetroChem Specialities &amp; Bitumens Pvt. Ltd.</h1>
+            <p className="subtitle">Bitumen &amp; Emulsion Plant ERP{demo ? ' · Demo' : ''}</p>
+          </div>
+        </div>
+
+        <form className="login-form" id="login-form" onSubmit={submit}>
+          <div className="form-group">
+            <label htmlFor="login-email">Email Address</label>
+            <input type="email" id="login-email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@petrochem.in" required />
+          </div>
+          <div className="form-group">
+            <label htmlFor="login-password">Password</label>
+            <input type="password" id="login-password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password" required />
+          </div>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>Sign In to Plant ERP</button>
+        </form>
+
+        {demo && (
+          <div className="demo-accounts">
+            <p className="demo-title">Quick-fill Sample Accounts (each role sees its own pages)</p>
+            <div className="demo-pills">
+              {DEMO.map(([role, address]) => (
+                <button key={role} type="button" className="btn-chip" data-demo-role={role} onClick={() => { setEmail(address); setPassword('petro123'); }}>
+                  {role} Demo <span>({address})</span>
+                </button>
+              ))}
+            </div>
+            <p className="demo-note">Sample password for all accounts: <code>petro123</code> · Everyone signed in here shares the same sample data.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

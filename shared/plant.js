@@ -46,3 +46,6 @@ export function addDays(iso, days) {
   date.setUTCDate(date.getUTCDate() + Number(days || 0));
   return date.toISOString().slice(0, 10);
 }
+
+// LOT-BIT-261225-512: material, receipt date with the year, and the end of the receipt number.
+export const lotNumber = (material, grnNo, date) => `LOT-${materialInfo(material).code}-${date.slice(2, 10).replace(/-/g, '')}-${grnNo.slice(-3)}`;

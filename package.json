@@ -12,7 +12,9 @@
     "test:browser": "node build.mjs && node tests/browser/check.mjs",
     "dev": "node --disable-warning=ExperimentalWarning api/server.js --dev",
     "test:api": "node --disable-warning=ExperimentalWarning --test \"api/tests/*.test.mjs\"",
-    "add-user": "node --disable-warning=ExperimentalWarning api/add-user.js"
+    "add-user": "node --disable-warning=ExperimentalWarning api/add-user.js",
+    "build:web": "vite build -c web/vite.config.js",
+    "serve": "node --disable-warning=ExperimentalWarning api/server.js"
   },
   "dependencies": {
     "express": "^5.3.0"
