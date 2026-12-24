@@ -45,10 +45,9 @@ export default function Inventory() {
               <div className="card">
                 <h3 className="card-title">Tank levels</h3>
                 {tanks.map((t) => (
-                  <div key={t.id}>
-                    <TankBar tank={t}>{formatNum(t.current_mt, 1)} / {formatNum(t.capacity_mt, 0)} MT · {percentOf(t)}%{isLow(t) && ' · low'}</TankBar>
-                    {t.under_qc_mt > 0 && <div className="page-subtitle">{formatNum(t.under_qc_mt, 2)} MT waiting for QC, not in this tank yet</div>}
-                  </div>
+                  <TankBar key={t.id} tank={t} note={t.under_qc_mt > 0 && `${formatNum(t.under_qc_mt, 2)} MT waiting for QC, not in this tank yet`}>
+                    {formatNum(t.current_mt, 1)} / {formatNum(t.capacity_mt, 0)} MT · {percentOf(t)}%{isLow(t) && ' · low'}
+                  </TankBar>
                 ))}
               </div>
               <div className="card">

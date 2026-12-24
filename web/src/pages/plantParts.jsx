@@ -18,12 +18,14 @@ export const runningDraft = (drafts, line) => drafts.find((b) => b.line === line
 
 export const isLow = (tank) => percentOf(tank) <= tank.reorder_pct;
 
-export function TankBar({ tank, children }) {
+/** note: a line under the bar. */
+export function TankBar({ tank, note, children }) {
   const low = isLow(tank);
   return (
     <div className="tank-item">
       <div className="tank-row"><span>{tank.name}</span><span className={low ? 'low-flag' : ''}>{children}</span></div>
       <Progress pct={percentOf(tank)} className={low ? 'low' : ''} />
+      {note && <div className="page-subtitle">{note}</div>}
     </div>
   );
 }

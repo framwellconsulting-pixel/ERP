@@ -861,6 +861,7 @@ input:focus, select:focus, textarea:focus {
   flex-direction: column;
   gap: 8px;
   z-index: 200;
+  pointer-events: none; /* a message never blocks the button under it */
 }
 
 .toast {
@@ -1338,6 +1339,8 @@ td.num input.compact { margin-left: auto; display: block; }
 
 /* Print: only the invoice sheet */
 @media print {
+  /* The page behind the invoice would print as blank sheets. */
+  body:has(.print-area) > :not(:has(.print-area)) { display: none; }
   body * { visibility: hidden; }
   .print-area, .print-area * { visibility: visible; }
   .print-area { position: absolute; left: 0; top: 0; width: 100%; border: none; }

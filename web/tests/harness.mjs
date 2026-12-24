@@ -5,9 +5,12 @@
 //   await p.go('/purchases/bom')             // opens a page inside the app and waits until it has loaded
 //   await p.ev(`expression`)                 // runs in the page and returns the value
 //   await p.until(`expression`)              // waits until it is true
-//   await p.api('/qc')                       // what the server answers to this login
+//   await p.api('/qc'); await p.api('/receipts', {...})   // asks the server (or posts to it) as this login
+//   await p.press('Save as draft', '#doc-form', 2)        // real mouse click on the button with this text
+//   await p.drag(selector, 200, 80)          // presses, moves by that many pixels, lets go
 //   await p.mouse(selector, 2)               // real mouse click; 2 = double-click.  p.click(selector) = plain click
 //   await p.fill(selector, value); await p.upload(selector, file); await p.size(390, 844); await p.shot('file.png')
+//   await p.printedPages()                   // how many sheets the page prints on
 //   p.errors = console errors, p.dialogs = confirm/alert texts (always accepted)
 //   await b.close();                         // always, in a finally block
 // Chrome elsewhere than the default folder: set CHROME to its full path.
@@ -93,7 +96,8 @@ export async function launch({ timeoutMs = 90000 } = {}) {
     p.fill = (sel, value) => p.ev(`{ const e = ${el(sel)}; const proto = { SELECT: HTMLSelectElement, TEXTAREA: HTMLTextAreaElement }[e.tagName] || HTMLInputElement;
       Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(e, ${JSON.stringify(String(value))});
       e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }`);
-    p.api = (address) => p.ev(`fetch('/api${address}').then((r) => r.json())`);
+    p.api = (address, body) => p.ev(`fetch('/api${address}', ${body ? `{ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }` : '{}'})
+      .then(async (r) => { const data = await r.json(); if (!r.ok) throw new Error(data.error); return data; })`);
     // Settled: nothing is loading and the page has not changed for a moment.
     p.settled = async () => {
       for (let last = null, same = 0, end = Date.now() + 15000; Date.now() < end; await sleep(60)) {
@@ -114,12 +118,30 @@ export async function launch({ timeoutMs = 90000 } = {}) {
         for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: n });
       }
     };
+    p.press = async (text, scope = 'body', clicks = 1) => {
+      await p.ev(`{ document.querySelectorAll('[data-press]').forEach((e) => e.removeAttribute('data-press'));
+        const found = [...${el(scope)}.querySelectorAll('button')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && !e.disabled);
+        if (!found) throw new Error('No button "' + ${JSON.stringify(text)} + '" in ' + ${JSON.stringify(scope)});
+        found.setAttribute('data-press', ''); }`);
+      await p.mouse('[data-press]', clicks);
+    };
+    p.drag = async (sel, dx, dy) => {
+      const { x, y } = await p.ev(`(() => { const e = ${el(sel)}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const at = (type, f) => cdp('Input.dispatchMouseEvent', { type, x: x + dx * f, y: y + dy * f, button: 'left', buttons: 1, clickCount: 1 });
+      await at('mousePressed', 0);
+      for (const f of [0.3, 0.7, 1]) await at('mouseMoved', f);
+      await at('mouseReleased', 1);
+    };
     p.upload = async (sel, file) => {
       const { root } = await cdp('DOM.getDocument');
       const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: sel });
       await cdp('DOM.setFileInputFiles', { nodeId, files: [path.resolve(file)] });
     };
     p.size = (width, height) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    p.printedPages = async () => {
+      const pdf = Buffer.from((await cdp('Page.printToPDF')).data, 'base64').toString('latin1');
+      return pdf.match(/\/Type\s*\/Page[^s]/g).length;
+    };
     p.shot = async (file) => fs.writeFileSync(file, Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 
     await p.size(1360, 900);

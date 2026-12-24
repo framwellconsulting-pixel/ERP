@@ -1,10 +1,10 @@
 # PetroChem Plant ERP
 
-A browser-based ERP prototype for a bitumen plant that makes bitumen emulsion (Line 1) and polymer modified bitumen, PMB (Line 2). It follows material from the supplier's truck to the customer's invoice: purchase, quality check, production, stock, dispatch and payment.
+An ERP for a bitumen plant that makes bitumen emulsion (Line 1) and polymer modified bitumen, PMB (Line 2). It follows material from the supplier's truck to the customer's invoice: purchase, quality check, production, stock, dispatch and payment.
 
 ![Overview dashboard](docs/overview.png)
 
-> **Prototype.** All data is sample data and is saved only in the browser you use. The logins are for demonstration and are not secure. Do not enter real business data.
+> **Not live yet.** The ERP is moving from a browser-only prototype to a server with real sign-ins. It works on one computer with sample data. Do not enter real business data until it has been put online with HTTPS and backups.
 
 ## What it does
 
@@ -20,15 +20,16 @@ Stock goes up only after QC approves. Rejected material is never added.
 
 ## Run it
 
-You need [Python 3](https://www.python.org/) to serve the files, and internet access, because the database engine (sql.js) loads from a CDN.
+You need [Node.js](https://nodejs.org/) 22.13 or newer.
 
 ```
 git clone https://github.com/framwellconsulting-pixel/ERP.git
 cd ERP
-python -m http.server 8080
+npm install
+npm run dev
 ```
 
-Open http://localhost:8080 and choose a demo account. The password for all of them is `petro123`.
+Open the address it prints and choose a demo account. The password for all of them is `petro123`.
 
 | Role | Email | Pages |
 |---|---|---|
@@ -36,17 +37,24 @@ Open http://localhost:8080 and choose a demo account. The password for all of th
 | Operator | `operator@petrochem.in` | Overview (no costs or sales), New Production Batch, Purchases |
 | QC | `qc@petrochem.in` | QC Dashboard only, without prices |
 
-**Reset Demo DB** at the top of the page (Manager and Operator) replaces everything with fresh sample data.
+The server checks these limits too: a QC sign-in is never sent a price, and an operator never a sales figure. **Reset Demo DB** (Manager only) replaces everything with fresh sample data.
 
-## Test and build
+### With real data
 
-These need [Node.js](https://nodejs.org/) 22.5 or newer. There are no packages to install.
+```
+npm run build:web
+npm run add-user -- "Full name" name@example.com Manager
+npm run serve
+```
+
+This starts with an empty database in `data/plant/` and no demo accounts. `add-user` prints the new password once. The settings (port, address, data folder) are listed at the top of `api/server.js`.
+
+## Test
 
 | Command | What it does |
 |---|---|
-| `npm test` | Checks the business rules |
-| `npm run test:browser` | Builds the app, then checks every page and the daily forms in Google Chrome |
-| `npm run build` | Copies the files to publish into `dist/` |
+| `npm run test:api` | Checks the business rules, sign-in and what each role may see |
+| `npm run test:web` | Builds the screens, then checks every page and every form in Google Chrome |
 
 If Chrome is not in its default Windows folder, set the `CHROME` environment variable to its full path.
 
@@ -54,20 +62,21 @@ Before changing anything, read the [QA guide](docs/QA_GUIDE.md). It lists the ru
 
 ## How it is built
 
-Plain HTML, CSS and JavaScript, with no framework and no server. The data is an SQLite database running in the browser (sql.js) and saved in its local storage.
+React screens built with Vite, an Express server on Node.js, and an SQLite database kept in one file on the server.
 
 ```
-index.html        page layout, login and menu
+api/              server: addresses, sign-in, database, uploaded files
+api/rules/        business rules and calculations, one file per area
+web/src/          screens
+shared/           calculations the server and the screens both need
 css/styles.css    all styles
-js/db.js          database, business rules and calculations
-js/app.js         login, roles and navigation
-js/views/         one file per screen
-tests/            automated tests
 docs/             QA guide, original plan and wireframes
 ```
 
+`index.html`, `js/` and `tests/` are the earlier browser-only prototype. They stay until the new version is approved: `npm start` runs it (needs Python 3), `npm test` and `npm run test:browser` check it.
+
 ## Before real use
 
-- Move the data to a server database, so all staff share the same records and backups are possible.
-- Add real accounts and passwords, and check permissions on the server.
+- Choose the hosting, and set up HTTPS and a daily backup kept somewhere else.
+- Enter the tanks, products, suppliers, customers and opening stock.
 - Decide the open points in section 4 of the [QA guide](docs/QA_GUIDE.md).
