@@ -221,7 +221,7 @@ test('quotes convert to a sales order or an invoice, and cannot be converted twi
   const { quoteId, quoteNo } = DB.saveQuote({
     customerId: 1, quoteDate: today(), expiryDate: today(), status: 'Sent', items: [{ productId: 2, qty: 5, rate: 39500 }]
   });
-  assert.match(quoteNo, /^QT-2026-/);
+  assert.ok(quoteNo.startsWith(`QT-${plantDate().slice(0, 4)}-`));
   DB.setQuoteStatus(quoteId, 'Accepted');
   const so = DB.convertQuoteToOrder(quoteId);
   const quote = DB.getSalesContext().quotes.find((q) => q.id === quoteId);

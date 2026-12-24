@@ -8,3 +8,8 @@ node_modules/
 
 # Internal, not for a public repository
 docs/Cloudflare-Hosting-Cost-Summary.pdf
+
+# The server database and uploaded files
+data/
+*.db-wal
+*.db-shm

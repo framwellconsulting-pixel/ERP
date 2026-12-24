@@ -73,7 +73,7 @@ test('submits production to QC, adds finished stock only on approval, and restor
   near(tank(env.DB, 1), bit1 - 10);
   near(tank(env.DB, 5), emulsion);
   near(accepted(env.DB, 'Emulsifier'), emulsifier - 50);
-  assert.match(saved.qcNo, /^QC-2026-/);
+  assert.ok(saved.qcNo.startsWith(`QC-${plantDate().slice(0, 4)}-`));
 
   env.DB.decideQc({ role: 'QC',
     requestId: saved.qcRequestId, decision: 'Approved', remarks: 'Residue 62%, within spec',

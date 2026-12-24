@@ -3,12 +3,25 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "python -m http.server 8080",
     "build": "node build.mjs",
     "test": "node --test tests/unit.test.mjs tests/integration.test.mjs tests/modules.test.mjs tests/qc.test.mjs tests/demo.test.mjs tests/rules.test.mjs",
-    "test:browser": "node build.mjs && node tests/browser/check.mjs"
+    "test:browser": "node build.mjs && node tests/browser/check.mjs",
+    "dev": "node --disable-warning=ExperimentalWarning api/server.js --dev",
+    "test:api": "node --disable-warning=ExperimentalWarning --test \"api/tests/*.test.mjs\"",
+    "add-user": "node --disable-warning=ExperimentalWarning api/add-user.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.5",
+    "vite": "^8.4.6"
   }
 }
