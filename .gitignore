@@ -1,0 +1,10 @@
+# Built by "npm run build"
+dist/
+node_modules/
+
+# Local tools and data
+.impeccable/
+*.db
+
+# Internal, not for a public repository
+docs/Cloudflare-Hosting-Cost-Summary.pdf

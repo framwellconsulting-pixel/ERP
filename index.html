@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PetroChem ERP — Plant Operations &amp; Dashboard</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Loading Overlay -->
+  <div id="app-loading" class="loading-overlay">
+    <div class="loading-card">
+      <div class="spinner"></div>
+      <p>Connecting to local SQLite plant database...</p>
+    </div>
+  </div>
+
+  <!-- Login Screen -->
+  <section id="login-view" class="login-screen hidden">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark">PC</div>
+        <div>
+          <h1>PetroChem Specialities &amp; Bitumens Pvt. Ltd.</h1>
+          <p class="subtitle">Bitumen &amp; Emulsion Plant ERP · Prototype</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <div class="form-group">
+          <label for="login-email">Email Address</label>
+          <input
+            type="email"
+            id="login-email"
+            value="admin@petrochem.in"
+            placeholder="name@petrochem.in"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input
+            type="password"
+            id="login-password"
+            value="petro123"
+            placeholder="Enter password"
+            required
+          />
+        </div>
+
+        <div id="login-error" class="form-error hidden"></div>
+
+        <button type="submit" class="btn btn-primary btn-block">Sign In to Plant ERP</button>
+      </form>
+
+      <div class="demo-accounts">
+        <p class="demo-title">Quick-fill Sample Accounts (each role sees its own pages)</p>
+        <div class="demo-pills">
+          <button type="button" class="btn-chip" data-demo-role="Operator">
+            Operator Demo <span>(operator@petrochem.in)</span>
+          </button>
+          <button type="button" class="btn-chip" data-demo-role="Manager">
+            Manager Demo <span>(manager@petrochem.in)</span>
+          </button>
+          <button type="button" class="btn-chip" data-demo-role="QC">
+            QC Demo <span>(qc@petrochem.in)</span>
+          </button>
+        </div>
+        <p class="demo-note">Sample password for all accounts: <code>petro123</code> · Data is stored locally in this browser.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main ERP Shell -->
+  <div id="erp-shell" class="erp-shell hidden">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="mobile-menu-btn" class="icon-btn mobile-only" aria-label="Toggle Menu">☰</button>
+        <div class="topbar-brand">
+          <span class="brand-mark sm">PC</span>
+          <div>
+            <span class="brand-name">PetroChem Plant ERP</span>
+            <span class="brand-sub" id="topbar-role-badge">Plant 1 · Shift A (6am–2pm)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="user-pill" id="topbar-user-info">
+          <span class="dot-online"></span>
+          <span id="user-display-name">R. Sharma</span>
+          <span class="role-tag" id="user-display-role">Operator</span>
+        </div>
+        <button id="reset-db-btn" class="btn btn-outline btn-sm" title="Restore initial sample browser data">
+          Reset Demo DB
+        </button>
+        <button id="logout-btn" class="btn btn-outline btn-sm">Log out</button>
+      </div>
+    </header>
+
+    <div class="erp-body">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-company">
+          PetroChem Specialities<br />&amp; Bitumens Pvt. Ltd.
+        </div>
+        <nav class="sidebar-nav">
+          <button class="nav-item active" data-route="dashboard">
+            <span class="nav-icon">◫</span>
+            <span>Overview Dashboard</span>
+          </button>
+          <button class="nav-item" data-route="production-batch">
+            <span class="nav-icon">⚙</span>
+            <span>New Production Batch</span>
+          </button>
+          <button class="nav-item" data-route="purchases">
+            <span class="nav-icon">⬇</span>
+            <span>Purchases</span>
+          </button>
+          <button class="nav-item" data-route="qc">
+            <span class="nav-icon">✓</span>
+            <span>QC Dashboard</span>
+            <span class="nav-count hidden" id="nav-qc-count" title="Waiting for QC"></span>
+          </button>
+          <button class="nav-item" data-route="sales">
+            <span class="nav-icon">₹</span>
+            <span>Sales</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="db-badge">
+            <span class="dot-online"></span> Local SQLite (browser storage)
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main View Area -->
+      <main id="main-content" class="main-content"></main>
+    </div>
+  </div>
+
+  <!-- Modal Container -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="modal-title">Details</h2>
+        <button id="modal-close-btn" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Scripts -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/views/dashboard.js"></script>
+  <script src="js/views/productionBatch.js"></script>
+  <script src="js/views/inventory.js"></script>
+  <script src="js/views/receiveMaterial.js"></script>
+  <script src="js/views/customDashboard.js"></script>
+  <script src="js/views/bom.js"></script>
+  <script src="js/views/purchases.js"></script>
+  <script src="js/views/sales.js"></script>
+  <script src="js/views/qc.js"></script>
+</body>
+</html>
