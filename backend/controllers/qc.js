@@ -1,0 +1,33 @@
+import * as qc from '../models/qc.js';
+import { deleteFile, saveFile, sendFile } from '../storage/files.js';
+import { forRole } from '../views/forRole.js';
+
+export const list = (req, res) => res.json(forRole(req.user, { ...qc.getQcRequests(), counts: qc.qcPendingCounts() }));
+export const counts = (req, res) => res.json(qc.qcPendingCounts());
+
+export function report(req, res) {
+  const file = qc.getQcFile(req.params.id);
+  if (!file?.file_key || !sendFile(res, file.file_key, file.file_name)) res.status(404).json({ error: 'No copy of this file is stored.' });
+}
+
+const notAForm = () => Object.assign(new Error('Not a form'), { status: 400 });
+
+// The report file and the remarks arrive together, as a normal web form.
+// The report is stored first and the decision second; if the decision is refused, the file goes again.
+export async function decide(req, res) {
+  if (!Buffer.isBuffer(req.body)) throw notAForm();
+  const form = await new Response(req.body, { headers: { 'Content-Type': req.get('Content-Type') } }).formData().catch(() => { throw notAForm(); });
+  const attached = form.get('file');
+  const fileName = attached instanceof File ? attached.name.trim() : '';
+  const file = fileName ? saveFile(fileName, Buffer.from(await attached.arrayBuffer())) : {};
+  let result;
+  try {
+    result = qc.decideQc({
+      ...file, fileName, requestId: req.params.id, decision: form.get('decision'), remarks: form.get('remarks'), decidedBy: req.user.name, role: req.user.role
+    });
+  } catch (err) {
+    deleteFile(file.fileKey);
+    throw err;
+  }
+  res.json(result);
+}

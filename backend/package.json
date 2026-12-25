@@ -1,0 +1,14 @@
+{
+  "name": "petrochem-erp-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js --dev",
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "add-user": "node --disable-warning=ExperimentalWarning scripts/add-user.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.mjs\""
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

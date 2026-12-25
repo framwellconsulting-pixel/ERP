@@ -1,0 +1,14 @@
+import express from 'express';
+import { allow, everyone, qcStaff } from '../middleware/access.js';
+import * as qc from '../controllers/qc.js';
+import { MAX_FILE_MB } from '../storage/files.js';
+
+const router = express.Router();
+const readForm = express.raw({ type: 'multipart/form-data', limit: `${MAX_FILE_MB + 1}mb` });
+
+router.get('/qc', qcStaff, qc.list);
+router.get('/qc/counts', everyone, qc.counts);
+router.get('/qc/:id/file', qcStaff, qc.report);
+router.post('/qc/:id/decision', allow('Manager', 'QC'), readForm, qc.decide);
+
+export default router;

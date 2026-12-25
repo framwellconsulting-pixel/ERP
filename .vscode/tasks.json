@@ -16,7 +16,8 @@
 			"type": "shell",
 			"command": "npm",
 			"args": [
-				"start"
+				"run",
+				"dev"
 			],
 			"isBackground": true,
 			"group": "build"

@@ -1,0 +1,77 @@
+// Goods coming back from a customer.
+import { rows, row, run, transaction } from '../storage/db.js';
+import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, round3, lineAmount } from './common.js';
+import { tankSpace } from './stock.js';
+import { itemsWithProduct } from './salesItems.js';
+import { insertCreditNote } from './creditNotes.js';
+
+export function getSalesReturns() {
+  return rows(
+    `SELECT r.*, c.name AS customer_name, i.invoice_no, n.cn_no, n.total AS credit_total FROM sales_returns r
+       LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN invoices i ON i.id = r.invoice_id
+       LEFT JOIN credit_notes n ON n.id = r.credit_note_id ORDER BY r.id DESC`
+  ).map((r) => ({ ...r, items: itemsWithProduct('sr_items', 'sr_id', r.id) }));
+}
+
+export function returnableQty(invoiceId) {
+  const invoiced = rows(
+    `SELECT i.product_id, SUM(i.qty) AS qty, SUM(i.qty * i.rate) / SUM(i.qty) AS rate, MAX(i.description) AS description
+       FROM invoice_items i WHERE i.invoice_id = ? GROUP BY i.product_id`,
+    [invoiceId]
+  );
+  return invoiced.map((it) => {
+    const returned = row(
+      'SELECT COALESCE(SUM(s.qty), 0) AS q FROM sr_items s JOIN sales_returns r ON r.id = s.sr_id WHERE r.invoice_id = ? AND s.product_id = ?',
+      [invoiceId, it.product_id]
+    ).q;
+    return { productId: it.product_id, description: it.description, rate: round2(it.rate), invoiced: it.qty, returned, returnable: round3(it.qty - returned) };
+  });
+}
+
+export function createSalesReturn(payload, { seeded = false } = {}) {
+  const work = () => {
+    const inv = row('SELECT i.*, c.state AS customer_state FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = ?', [Number(payload.invoiceId)]);
+    if (!inv || inv.status === 'Draft') throw new Error('Select an issued invoice to return goods against.');
+    const limits = returnableQty(inv.id);
+    const items = (payload.items || []).filter((it) => Number(it.qty) > 0).map((it) => {
+      const lim = limits.find((l) => l.productId === Number(it.productId));
+      if (!lim) throw new Error('A returned product is not on this invoice.');
+      if (Number(it.qty) > lim.returnable + 1e-9) throw new Error(`Only ${lim.returnable} MT of ${lim.description} can still be returned.`);
+      return { productId: lim.productId, qty: round3(it.qty), rate: lim.rate };
+    });
+    if (!items.length) throw new Error('Enter a return quantity for at least one product.');
+
+    const restock = Boolean(payload.restock);
+    if (restock) {
+      const byCat = {};
+      items.forEach((it) => {
+        const cat = row('SELECT tank_category FROM products WHERE id = ?', [it.productId]).tank_category;
+        byCat[cat] = (byCat[cat] || 0) + it.qty;
+      });
+      Object.entries(byCat).forEach(([cat, qty]) => {
+        const tank = row('SELECT * FROM tanks WHERE category = ? ORDER BY (capacity_mt - current_mt) DESC LIMIT 1', [cat]);
+        if (!tank || tankSpace(tank).free + 1e-9 < qty) {
+          throw new Error(`Not enough free space in the ${tank ? tank.name : 'storage tank'} to take the return back.`);
+        }
+        run('UPDATE tanks SET current_mt = current_mt + ? WHERE id = ?', [qty, tank.id]);
+      });
+    }
+
+    const date = payload.date || dateOffset(0);
+    checkDate(date, 'return date');
+    const srNo = nextDocNo('sales_returns', 'sr_no', yearly('SR'), 5);
+    run('INSERT INTO sales_returns (sr_no, invoice_id, customer_id, return_date, reason, restocked, created_at) VALUES (?,?,?,?,?,?,?)',
+      [srNo, inv.id, inv.customer_id, date, payload.reason || '', restock ? 1 : 0, payload.createdAt || nowStamp()]);
+    const srId = row('SELECT last_insert_rowid() AS id').id;
+    items.forEach((it) => run('INSERT INTO sr_items (sr_id, product_id, qty, rate, amount) VALUES (?,?,?,?,?)',
+      [srId, it.productId, it.qty, it.rate, lineAmount(it)]));
+    const cn = insertCreditNote({
+      customerId: inv.customer_id, invoiceId: inv.id, srId, date,
+      reason: `Sales return ${srNo}${payload.reason ? ': ' + payload.reason : ''}`,
+      items, customerState: inv.customer_state, createdAt: payload.createdAt
+    });
+    run('UPDATE sales_returns SET credit_note_id = ? WHERE id = ?', [cn.cnId, srId]);
+    return { srId, srNo, cnId: cn.cnId, cnNo: cn.cnNo, creditTotal: cn.totals.total };
+  };
+  return seeded ? work() : transaction(work);
+}

@@ -5,26 +5,19 @@
   "engines": {
     "node": ">=22.13.0"
   },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "scripts": {
-    "start": "python -m http.server 8080",
-    "build": "node build.mjs",
-    "test": "node --test tests/unit.test.mjs tests/integration.test.mjs tests/modules.test.mjs tests/qc.test.mjs tests/demo.test.mjs tests/rules.test.mjs",
-    "test:browser": "node build.mjs && node tests/browser/check.mjs",
-    "dev": "node --disable-warning=ExperimentalWarning api/server.js --dev",
-    "test:api": "node --disable-warning=ExperimentalWarning --test \"api/tests/*.test.mjs\"",
-    "add-user": "node --disable-warning=ExperimentalWarning api/add-user.js",
-    "build:web": "vite build -c web/vite.config.js",
-    "serve": "node --disable-warning=ExperimentalWarning api/server.js",
-    "test:web": "npm run build:web && node web/tests/check.mjs"
-  },
-  "dependencies": {
-    "express": "^5.3.0"
+    "dev": "concurrently --kill-others --names backend,frontend \"npm run dev --workspace backend\" \"npm run dev --workspace frontend\"",
+    "build": "npm run build --workspace frontend",
+    "start": "npm start --workspace backend",
+    "add-user": "npm run add-user --workspace backend --",
+    "test": "npm test --workspace backend",
+    "test:web": "npm run build && npm test --workspace frontend"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^6.4.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-router": "^8.5.5",
-    "vite": "^8.4.6"
+    "concurrently": "^10.1.0"
   }
 }

@@ -1,0 +1,16 @@
+import express from 'express';
+import { manager, plantStaff } from '../middleware/access.js';
+import * as dashboards from '../controllers/dashboards.js';
+
+const router = express.Router();
+
+router.get('/overview', plantStaff, dashboards.overview);
+router.get('/inventory', manager, dashboards.inventory);
+router.get('/widgets', manager, dashboards.widgets);
+
+router.get('/dashboards', manager, dashboards.list);
+router.post('/dashboards', manager, dashboards.save);
+router.post('/dashboards/default', manager, dashboards.setDefault);
+router.delete('/dashboards/:id', manager, dashboards.remove);
+
+export default router;

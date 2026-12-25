@@ -1,0 +1,61 @@
+// Product lines, which every sales document has: checking them and taking the goods out of the tanks.
+import { rows, row, run } from '../storage/db.js';
+import { round2, round3 } from './common.js';
+
+export function productsOf(items) {
+  const products = {};
+  items.forEach((it) => { products[it.productId] = row('SELECT * FROM products WHERE id = ?', [it.productId]); });
+  return products;
+}
+
+export const itemsWithProduct = (table, fk, id) => rows(
+  `SELECT i.*, p.name AS product_name, p.grade, p.code, p.tank_category FROM ${table} i LEFT JOIN products p ON p.id = i.product_id WHERE ${fk} = ? ORDER BY i.id`,
+  [id]
+);
+
+// The product lines of any sales document: quantities to the kilogram, rates to the paisa.
+export function cleanDocItems(items) {
+  const clean = (items || []).filter((it) => it.productId && Number(it.qty) !== 0)
+    .map((it) => ({ productId: Number(it.productId), qty: round3(it.qty), rate: round2(it.rate) }));
+  if (!clean.length) throw new Error('Add at least one product line with a quantity.');
+  clean.forEach((it) => {
+    const product = row('SELECT grade FROM products WHERE id = ?', [it.productId]);
+    if (!product) throw new Error('A line has an unknown product.');
+    if (!(it.qty > 0)) throw new Error(`Enter a quantity above 0 for ${product.grade}.`);
+    if (!(it.rate > 0)) throw new Error(`Enter a rate above ₹ 0 for ${product.grade}.`);
+  });
+  return clean;
+}
+
+// Deliveries, invoices and returns are matched to their order by product, so a product has one rate per document.
+export function checkOneRate(items) {
+  const rates = {};
+  items.forEach((it) => {
+    if (rates[it.productId] !== undefined && rates[it.productId] !== it.rate) {
+      const { grade } = row('SELECT grade FROM products WHERE id = ?', [it.productId]);
+      throw new Error(`${grade} is on two lines at different rates. Use one rate, or a separate document for the other rate.`);
+    }
+    rates[it.productId] = it.rate;
+  });
+}
+
+export function applyStockDeduction(items, products) {
+  const byCategory = {};
+  items.forEach((it) => {
+    const cat = products[it.productId].tank_category;
+    byCategory[cat] = (byCategory[cat] || 0) + Number(it.qty);
+  });
+  Object.entries(byCategory).forEach(([cat, qty]) => {
+    const tank = row('SELECT * FROM tanks WHERE category = ? ORDER BY current_mt DESC LIMIT 1', [cat]);
+    if (!tank || tank.current_mt + 1e-9 < qty) {
+      const label = cat === 'finished_pmb' ? 'PMB' : 'emulsion';
+      const waiting = row(
+        `SELECT COALESCE(SUM(b.finished_qty_mt), 0) AS q FROM qc_requests q JOIN production_batches b ON b.id = q.ref_id
+           JOIN tanks t ON t.id = b.output_tank_id
+          WHERE q.kind = 'production' AND q.status = 'Pending' AND q.stock_posted = 0 AND t.category = ?`, [cat]).q;
+      const qcNote = waiting > 0 ? ` Another ${waiting.toFixed(2)} MT is waiting for QC approval.` : '';
+      throw new Error(`Not enough finished ${label} in stock: ${qty.toFixed(2)} MT needed, ${(tank ? tank.current_mt : 0).toFixed(2)} MT available.${qcNote}`);
+    }
+    run('UPDATE tanks SET current_mt = current_mt - ? WHERE id = ?', [qty, tank.id]);
+  });
+}

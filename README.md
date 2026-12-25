@@ -29,7 +29,7 @@ npm install
 npm run dev
 ```
 
-Open the address it prints and choose a demo account. The password for all of them is `petro123`.
+This starts the backend and the frontend together. Open the `Local` address it prints (usually `http://localhost:5173`) once it says the server is ready, and choose a demo account. The password for all of them is `petro123`.
 
 | Role | Email | Pages |
 |---|---|---|
@@ -42,18 +42,18 @@ The server checks these limits too: a QC sign-in is never sent a price, and an o
 ### With real data
 
 ```
-npm run build:web
+npm run build
 npm run add-user -- "Full name" name@example.com Manager
-npm run serve
+npm start
 ```
 
-This starts with an empty database in `data/plant/` and no demo accounts. `add-user` prints the new password once. The settings (port, address, data folder) are listed at the top of `api/server.js`.
+This starts with an empty database in `backend/data/plant/` and no demo accounts. `add-user` prints the new password once. The settings (port, address, data folder) are listed at the top of `backend/config.js`.
 
 ## Test
 
 | Command | What it does |
 |---|---|
-| `npm run test:api` | Checks the business rules, sign-in and what each role may see |
+| `npm test` | Checks the business rules, sign-in and what each role may see |
 | `npm run test:web` | Builds the screens, then checks every page and every form in Google Chrome |
 
 If Chrome is not in its default Windows folder, set the `CHROME` environment variable to its full path.
@@ -65,15 +65,26 @@ Before changing anything, read the [QA guide](docs/QA_GUIDE.md). It lists the ru
 React screens built with Vite, an Express server on Node.js, and an SQLite database kept in one file on the server.
 
 ```
-api/              server: addresses, sign-in, database, uploaded files
-api/rules/        business rules and calculations, one file per area
-web/src/          screens
-shared/           calculations the server and the screens both need
-css/styles.css    all styles
-docs/             QA guide, original plan and wireframes
+frontend/            the screens (React + Vite)
+  src/pages/         one file per screen
+  src/styles.css     all styles
+  tests/             checks every page and form in Chrome
+backend/             the server (Express), in MVC layers
+  routes/            every address, and who may use it
+  controllers/       take a request, call a model, send the answer
+  models/            business rules, calculations and SQL, one file per subject
+  views/             what each role gets to see of an answer (no prices for QC and Operator)
+  middleware/        sign-in check, roles, error messages
+  storage/           the database, its tables, uploaded files and the demo data
+  tests/             checks the rules, sign-in and roles
+shared/              calculations the server and the screens both need (GST, dates, lot numbers)
+old-app/             the earlier browser-only version
+docs/                QA guide, original plan and wireframes
 ```
 
-`index.html`, `js/` and `tests/` are the earlier browser-only prototype. They stay until the new version is approved: `npm start` runs it (needs Python 3), `npm test` and `npm run test:browser` check it.
+A request goes through these layers in order: route → controller → model → controller → view → answer. For example, saving a quote is `routes/sales.js` → `controllers/quotes.js` → `models/quotes.js`.
+
+`old-app/` stays until the new version is approved. Inside that folder, `npm start` runs it (needs Python 3), `npm test` and `npm run test:browser` check it.
 
 ## Before real use
 

@@ -4,33 +4,33 @@ How to check a change without testing the whole ERP again. Written after the ful
 
 ## 1. How to check a change
 
-The ERP is moving to a server (`api/`) with new screens (`web/`). Run these every time; together they take about a minute.
+The ERP is moving to a server (`backend/`) with new screens (`frontend/`). Run these every time; together they take about a minute.
 
 ```
-npm run test:api     all business rules, sign-in, and what each role may see or save
+npm test             all business rules, sign-in, and what each role may see or save
 npm run test:web     builds the screens, then opens the real app in Chrome: every page, phone width, a save through every form
 ```
 
-One part only, or with pictures: `node web/tests/check.mjs "" Sales`, `node web/tests/check.mjs C:/some/folder`.
+One part only, or with pictures: `node frontend/tests/check.mjs "" Sales`, `node frontend/tests/check.mjs C:/some/folder`.
 
-The browser-only app (`js/`, `index.html`) stays as it is until the new one is approved. If you do change it, run `npm test` and `npm run test:browser`.
+The browser-only app (`old-app/`) stays as it is until the new one is approved. If you do change it, run `npm test` and `npm run test:browser` inside that folder.
 
 Then test by hand **only the row you changed**:
 
 | You changed | Also check by hand |
 |---|---|
-| `api/rules/`: batches, receipts, QC | Submit one, approve it and reject one. Compare tank level, lots and Overview before and after |
-| `api/rules/sales.js` | Order → challan → invoice → payment → return. Then try to do each step twice |
-| `api/db.js`, `api/files.js`: saving, dates, numbers, uploads | Two people saving together; restart the server; Reset Demo DB |
-| `api/app.js`, `api/auth.js`: an address, sign-in, roles | Ask for it as each role, and signed out. QC must never receive a price, Operator never a sales figure |
-| One screen in `web/src/pages/` | That screen as every role that can open it, on a phone width, with a double-click on each saving button |
-| `web/src/App.jsx`, `ui.jsx` (menu, login, pop-ups) | Log in as all three roles; log out and in as someone else in the same tab |
-| `css/styles.css` | `node web/tests/check.mjs C:/some/folder` saves a picture of every page. Print one invoice |
+| `backend/models/`: batches, receipts, QC, stock | Submit one, approve it and reject one. Compare tank level, lots and Overview before and after |
+| `backend/models/`: quotes, orders, challans, invoices, returns, credit notes | Order → challan → invoice → payment → return. Then try to do each step twice |
+| `backend/storage/`: saving, dates, numbers, uploads | Two people saving together; restart the server; Reset Demo DB |
+| `backend/routes/`, `controllers/`, `middleware/`, `views/`: an address, sign-in, roles | Ask for it as each role, and signed out. QC must never receive a price, Operator never a sales figure |
+| One screen in `frontend/src/pages/` | That screen as every role that can open it, on a phone width, with a double-click on each saving button |
+| `frontend/src/App.jsx`, `ui.jsx` (menu, login, pop-ups) | Log in as all three roles; log out and in as someone else in the same tab |
+| `frontend/src/styles.css` | `node frontend/tests/check.mjs C:/some/folder` saves a picture of every page. Print one invoice |
 | A new field that affects money or stock | Blank, 0, negative, 3 decimals, a very large number |
 
 A full QA of everything is only needed when the storage changes (for example a move to a server database) or before real go-live.
 
-**When you find a bug:** write a failing test in `api/tests/` first (or in `web/tests/check.mjs` if only the screen is wrong), fix it, and add the rule to section 2 if it is new.
+**When you find a bug:** write a failing test in `backend/tests/` first (or in `frontend/tests/check.mjs` if only the screen is wrong), fix it, and add the rule to section 2 if it is new.
 
 ## 2. Rules that must always hold
 
@@ -74,7 +74,7 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 
 ## 3. Mistakes that caused the bugs
 
-- **Checking only in the form.** Put every rule in `api/rules/`; the form may repeat it for a quicker message.
+- **Checking only in the form.** Put every rule in the model; the form may repeat it for a quicker message.
 - **`new Date().toISOString()` for "today".** That is UTC, so yesterday until 05:30. Use `today()` and `nowStamp()`.
 - **Saving without `transaction()`.** Wrap every change in it: it undoes everything on failure.
 - **Hiding something only on the screen.** Anyone signed in can ask the server directly. Leave the figure out of the server's answer.
@@ -83,13 +83,13 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - **Variables at the top of a page file** (open draft, chosen dashboard) stay for the next user. Put them in the address, or in `memory` from `useSession()`.
 - **Double-clicks.** Put every save through `useAction()`; it ignores the second click.
 - **Dropping a bad row silently** (`filter(qty > 0)`). Say what is wrong instead.
-- **Two screens working out the same figure separately.** Calculate it once in `api/rules/` (`salesSummary`, `open_value`, `to_invoice`, `reorder_pct`).
+- **Two screens working out the same figure separately.** Calculate it once in the model (`salesSummary`, `open_value`, `to_invoice`, `reorder_pct`).
 - **Sample values in a form.** They get saved as real data. Start empty.
 - **`Number(x) || 30`.** It also replaces a real 0. Test for blank instead.
 - **Something floating over a button.** Messages at the bottom right swallowed clicks on the button under them. They now let clicks through.
 - **Pop-ups staying open over another page** (Back button). Use `Modal`, which closes itself.
 - **`dangerouslySetInnerHTML`.** Names and remarks could run as code. React shows text safely without it.
-- **Changing the demo's random picks.** The order matters; run `npm run test:api` after touching `api/rules/demo.js`.
+- **Changing the demo's random picks.** The order matters; run `npm test` after touching `backend/storage/demo.js`.
 
 ## 4. Known limits (not bugs to report again)
 
@@ -102,8 +102,10 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 
 ## 5. Where things are
 
-- `api/rules/` all rules and calculations · `api/app.js` the addresses and who may use them · `api/db.js` the only file that opens the database · `api/files.js` the only file that stores uploads
+- `backend/routes/` the addresses and who may use them · `backend/controllers/` take the request and send the answer, no rules in here · `backend/models/` all rules, calculations and SQL · `backend/views/` which prices each role may see
+- `backend/storage/db.js` the only file that opens the database · `backend/storage/files.js` the only file that stores uploads · `backend/config.js` the settings
+- **A new address:** model function first (with a test), then a one-line controller, then the route with `manager`, `plantStaff`, `qcStaff` or `everyone` in front
 - `shared/plant.js` what server and screens both need (tax totals, lot numbers, dates)
-- `web/src/pages/` screens · `web/src/ui.jsx` shared pieces · `web/src/api.js` asking the server and saving
-- `api/tests/` server tests · `web/tests/check.mjs` browser check · `web/tests/harness.mjs` drives Chrome, with its commands explained at the top
-- `js/`, `index.html`, `tests/` the browser-only app. `dist/` and `web/dist/` are built copies. Never edit them.
+- `frontend/src/pages/` screens · `frontend/src/ui.jsx` shared pieces · `frontend/src/api.js` asking the server and saving
+- `backend/tests/` server tests · `frontend/tests/check.mjs` browser check · `frontend/tests/harness.mjs` drives Chrome, with its commands explained at the top
+- `old-app/` the browser-only app. `dist/` folders are built copies. Never edit them.
