@@ -1,18 +1,19 @@
 // Everything the Sales page shows, and the sales totals.
-import { rows, row } from '../storage/db.js';
+import { rows } from '../storage/db.js';
 import { dateOffset, nextDocNo, yearly, COMPANY_STATE, round2, computeTotals } from './common.js';
 import { soRemaining } from './salesOrders.js';
 import { getQuotes } from './quotes.js';
 import { getChallans } from './challans.js';
-import { invoiceDisplayStatus, getPayments } from './invoices.js';
+import { invoiceDisplayStatus, invoiceMt, getPayments } from './invoices.js';
 import { getCreditNotes } from './creditNotes.js';
 import { getSalesReturns } from './salesReturns.js';
 import { getSubscriptions } from './subscriptions.js';
+import { CHARGE, getChargeItems, getProducts } from './products.js';
+import { getTrucks } from './trucks.js';
 
 export function getSalesContext() {
   const today = dateOffset(0);
   const customers = rows('SELECT * FROM customers ORDER BY name');
-  const products = rows('SELECT * FROM products ORDER BY id');
   const tanks = rows("SELECT * FROM tanks WHERE category IN ('finished_emulsion','finished_pmb')");
   const finishedStock = {};
   tanks.forEach((t) => { finishedStock[t.category] = (finishedStock[t.category] || 0) + t.current_mt; });
@@ -39,8 +40,9 @@ export function getSalesContext() {
     ...inv,
     balance: round2(inv.total - inv.amount_paid),
     display_status: invoiceDisplayStatus(inv, today),
-    qty_mt: row('SELECT COALESCE(SUM(qty), 0) AS q FROM invoice_items WHERE invoice_id = ?', [inv.id]).q
+    qty_mt: invoiceMt(inv.id)
   }));
+  const challans = getChallans();
 
   const outstanding = {};
   invoices.forEach((inv) => {
@@ -56,7 +58,8 @@ export function getSalesContext() {
       outstanding: round2(outstanding[c.id] || 0),
       invoiceCount: invoices.filter((inv) => inv.customer_id === c.id && inv.status !== 'Draft').length
     })),
-    products,
+    products: getProducts(),
+    charges: getChargeItems(),
     finishedStock,
     orders,
     invoices,
@@ -66,7 +69,8 @@ export function getSalesContext() {
     nextQuoteNo: nextDocNo('quotes', 'quote_no', yearly('QT'), 16),
     nextDcNo: nextDocNo('delivery_challans', 'dc_no', yearly('DC'), 50),
     quotes: getQuotes(today),
-    challans: getChallans(),
+    challans,
+    trucks: getTrucks(challans, invoices),
     returns: getSalesReturns(),
     creditNotes: getCreditNotes(),
     payments: getPayments(),
@@ -82,8 +86,8 @@ export function salesSummary() {
   const loads = rows(`SELECT 'dc' || d.id AS load, i.qty FROM delivery_challans d JOIN dc_items i ON i.dc_id = d.id
       WHERE d.status IN ('Dispatched', 'Delivered', 'Invoiced') AND d.dc_date = ?
     UNION ALL
-    SELECT 'inv' || v.id, i.qty FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id
-      WHERE v.status != 'Draft' AND v.dc_id IS NULL AND v.invoice_date = ?`, [today, today]);
+    SELECT 'inv' || v.id, i.qty FROM invoices v JOIN invoice_items i ON i.invoice_id = v.id JOIN products p ON p.id = i.product_id
+      WHERE v.status != 'Draft' AND v.dc_id IS NULL AND p.tank_category != ? AND v.invoice_date = ?`, [today, CHARGE, today]);
   return {
     receivables: round2(open.reduce((s, inv) => s + inv.total - inv.amount_paid, 0)),
     overdueCount: open.filter((inv) => inv.due_date < today).length,

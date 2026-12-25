@@ -14,11 +14,15 @@ const TONES = {
     Open: 'primary', Active: 'success', Paused: 'warning'
   },
   order: { Confirmed: 'primary', 'Partially invoiced': 'warning', Invoiced: 'success' },
-  invoice: { Unpaid: 'primary', 'Partially paid': 'warning', Paid: 'success', Overdue: 'danger' }
+  invoice: { 'Not billed': 'warning', Unpaid: 'primary', 'Partially paid': 'warning', Paid: 'success', Overdue: 'danger' }
 };
 export const Status = ({ kind = 'document', status }) => <Badge tone={TONES[kind][status]}>{status}</Badge>;
 
 export const isOpenInvoice = (inv) => ['Unpaid', 'Partially paid'].includes(inv.status);
+/** Issued, with goods on it that could come back (not only HCl and water). */
+export const hasGoods = (inv) => inv.status !== 'Draft' && inv.qty_mt > 0;
+/** Stock leaves the tank with the invoice only when its goods are not on a challan. */
+export const issuedText = (inv) => (!inv.dc_id && inv.qty_mt > 0 ? 'Invoice issued and finished stock dispatched.' : 'Invoice issued.');
 export const sum = (list, value) => list.reduce((s, x) => s + value(x), 0);
 export const qtyOf = (docs) => sum(docs, (d) => sum(d.items, (it) => it.qty));
 export const monthStart = (today) => `${today.slice(0, 8)}01`;

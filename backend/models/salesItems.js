@@ -1,6 +1,7 @@
 // Product lines, which every sales document has: checking them and taking the goods out of the tanks.
 import { rows, row, run } from '../storage/db.js';
 import { round2, round3 } from './common.js';
+import { CHARGE, isProduct } from './products.js';
 
 export function productsOf(items) {
   const products = {};
@@ -13,14 +14,19 @@ export const itemsWithProduct = (table, fk, id) => rows(
   [id]
 );
 
+/** The lines that are goods from the tanks, without HCl and water. */
+export const goodsOf = (items) => items.filter((it) => isProduct(it.productId));
+
 // The product lines of any sales document: quantities to the kilogram, rates to the paisa.
-export function cleanDocItems(items) {
+// charges: HCl and water are allowed. Only invoices have them.
+export function cleanDocItems(items, { charges = false } = {}) {
   const clean = (items || []).filter((it) => it.productId && Number(it.qty) !== 0)
     .map((it) => ({ productId: Number(it.productId), qty: round3(it.qty), rate: round2(it.rate) }));
   if (!clean.length) throw new Error('Add at least one product line with a quantity.');
   clean.forEach((it) => {
-    const product = row('SELECT grade FROM products WHERE id = ?', [it.productId]);
+    const product = row('SELECT grade, tank_category FROM products WHERE id = ?', [it.productId]);
     if (!product) throw new Error('A line has an unknown product.');
+    if (product.tank_category === CHARGE && !charges) throw new Error(`${product.grade} can only be billed on an invoice.`);
     if (!(it.qty > 0)) throw new Error(`Enter a quantity above 0 for ${product.grade}.`);
     if (!(it.rate > 0)) throw new Error(`Enter a rate above ₹ 0 for ${product.grade}.`);
   });
@@ -43,6 +49,7 @@ export function applyStockDeduction(items, products) {
   const byCategory = {};
   items.forEach((it) => {
     const cat = products[it.productId].tank_category;
+    if (cat === CHARGE) return;
     byCategory[cat] = (byCategory[cat] || 0) + Number(it.qty);
   });
   Object.entries(byCategory).forEach(([cat, qty]) => {

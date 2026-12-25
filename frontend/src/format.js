@@ -16,6 +16,10 @@ export const formatMt = (val) => formatNum(val, mtDecimals(Number(val) || 0));
 /** A quantity in its own unit: tonnes with decimals, kilograms and litres without. */
 export const formatQty = (value, unit) => `${formatNum(value, unit === 'MT' ? 2 : 0)} ${unit}`;
 
+/** A quantity exactly as entered, for documents: 1.125 MT, 150 kg, 12.5 L. */
+export const exactQty = (value, unit) => (unit === 'MT' ? `${formatMt(value)} MT` : `${(Number(value) || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${unit}`);
+export const litres = (value) => exactQty(value, 'L');
+
 export function formatLakhs(val) {
   const n = Number(val) || 0;
   if (Math.abs(n) >= 1e7) return `₹ ${(n / 1e7).toFixed(2)} Cr`;

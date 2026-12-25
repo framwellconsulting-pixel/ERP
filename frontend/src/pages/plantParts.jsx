@@ -1,6 +1,6 @@
 // Pieces the overview, the custom dashboards, production and inventory share.
 import { useApi } from '../api.js';
-import { formatINR, formatNum, today } from '../format.js';
+import { formatINR, formatNum, litres, today } from '../format.js';
 import { seesCosts, useSession } from '../session.js';
 import { Badge, Modal, Progress, percentOf } from '../ui.jsx';
 
@@ -13,6 +13,7 @@ export function daysOfCover({ tanks, metrics }) {
   const perDay = metrics.length ? metrics.reduce((s, m) => s + m.bitumen_consumed_mt, 0) / metrics.length : 0;
   return perDay > 0 ? Math.round(bitumenStock(tanks) / perDay) : 0;
 }
+export const dieselNote = ({ usedToday, daysLeft }) => `${litres(usedToday)} used today${daysLeft === null ? '' : ` · ≈ ${daysLeft} days left`}`;
 /** A draft started today is a batch the line is running now. */
 export const runningDraft = (drafts, line) => drafts.find((b) => b.line === line && b.created_at.slice(0, 10) === today());
 

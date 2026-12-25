@@ -9,7 +9,7 @@ export const useSession = () => useContext(SessionContext);
 const ROLE_PAGES = {
   Manager: null,
   QC: ['qc'],
-  Operator: ['overview', 'production', 'purchases']
+  Operator: ['overview', 'production', 'purchases', 'diesel']
 };
 export function canOpen(user, page) {
   if (!Object.keys(ROLE_PAGES).includes(user?.role)) return false;

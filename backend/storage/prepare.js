@@ -3,6 +3,7 @@ import { row } from './db.js';
 import { createSchema } from './schema.js';
 import { statValue, dayNumber, rebuildDemo } from './demo.js';
 import { dateOffset } from '../models/common.js';
+import { ensureChargeItems } from '../models/products.js';
 import { ensureQcRequests } from '../models/qc.js';
 
 const count = (table) => row(`SELECT COUNT(*) AS c FROM ${table}`).c;
@@ -16,6 +17,7 @@ export function prepareDatabase({ demo }) {
   const stale = statValue('user_changes') === 0 && statValue('seed_date') !== dayNumber(dateOffset(0));
   const empty = !isDemo() && count('tanks') === 0 && count('goods_receipts') === 0 && count('customers') === 0;
   if (demo && (empty || (isDemo() && (!complete || stale)))) rebuildDemo();
+  ensureChargeItems();
   ensureQcRequests();
 }
 

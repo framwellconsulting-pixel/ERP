@@ -1,7 +1,8 @@
 // Invoices and the payments against them.
 import { rows, row, run, transaction } from '../storage/db.js';
 import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, lineAmount, computeTotals } from './common.js';
-import { productsOf, cleanDocItems, checkOneRate, applyStockDeduction } from './salesItems.js';
+import { CHARGE } from './products.js';
+import { productsOf, cleanDocItems, checkOneRate, goodsOf, applyStockDeduction } from './salesItems.js';
 import { SO_OPEN, checkSoRemaining, refreshSoStatus } from './salesOrders.js';
 import { returnableQty } from './salesReturns.js';
 
@@ -9,6 +10,10 @@ export function invoiceDisplayStatus(inv, today = dateOffset(0)) {
   if ((inv.status === 'Unpaid' || inv.status === 'Partially paid') && inv.due_date < today) return 'Overdue';
   return inv.status;
 }
+
+/** Tonnes of goods on an invoice; HCl (kg) and water (L) are not tonnes. */
+export const invoiceMt = (id) => row(
+  'SELECT COALESCE(SUM(i.qty), 0) AS q FROM invoice_items i JOIN products p ON p.id = i.product_id WHERE i.invoice_id = ? AND p.tank_category != ?', [id, CHARGE]).q;
 
 export function getInvoice(id) {
   const invoice = row(
@@ -19,13 +24,15 @@ export function getInvoice(id) {
     [Number(id)]
   );
   if (!invoice) return null;
+  const dcId = invoice.dc_id || invoice.for_dc_id;
   return {
     ...invoice,
+    qty_mt: invoiceMt(invoice.id),
     balance: round2(invoice.total - invoice.amount_paid),
     display_status: invoiceDisplayStatus(invoice),
-    items: rows('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id', [invoice.id]),
+    items: rows('SELECT i.*, p.unit FROM invoice_items i LEFT JOIN products p ON p.id = i.product_id WHERE i.invoice_id = ? ORDER BY i.id', [invoice.id]),
     payments: rows('SELECT * FROM payments WHERE invoice_id = ? ORDER BY payment_date, id', [invoice.id]),
-    dc_no: invoice.dc_id ? (row('SELECT dc_no FROM delivery_challans WHERE id = ?', [invoice.dc_id]) || {}).dc_no : null,
+    dc_no: dcId ? (row('SELECT dc_no FROM delivery_challans WHERE id = ?', [dcId]) || {}).dc_no : null,
     returnable: returnableQty(invoice.id),
     credit_notes: rows('SELECT cn_no, total, cn_date FROM credit_notes WHERE invoice_id = ? ORDER BY id', [invoice.id])
   };
@@ -42,7 +49,7 @@ export function getPayments() {
 export function insertInvoiceRow(payload, { deductStock }) {
   const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
   if (!customer) throw new Error('Select a customer for this invoice.');
-  const items = cleanDocItems(payload.items);
+  const items = cleanDocItems(payload.items, { charges: true });
   const products = productsOf(items);
 
   if (deductStock) applyStockDeduction(items, products);
@@ -87,18 +94,28 @@ export function createInvoice(payload) {
         const line = sent[i] && Number(sent[i].productId) === it.productId ? sent[i] : sent.find((s) => Number(s.productId) === it.productId);
         return { ...it, rate: line ? line.rate : it.rate };
       });
+      // HCl and water can be billed with the goods.
+      const goods = new Set(goodsOf(sent).map((s) => Number(s.productId)));
+      items.push(...sent.filter((s) => !goods.has(Number(s.productId))));
       if (dc.so_id) soId = dc.so_id;
     }
     if (!dc) {
-      items = cleanDocItems(items);
+      items = cleanDocItems(items, { charges: true });
       checkOneRate(items);
+    }
+    // An extra bill for a truck that already left: only HCl and water, because its goods are on the challan.
+    const truck = payload.forDcId ? row('SELECT * FROM delivery_challans WHERE id = ?', [Number(payload.forDcId)]) : null;
+    if (payload.forDcId) {
+      if (!truck || !['Dispatched', 'Delivered', 'Invoiced'].includes(truck.status)) throw new Error('That truck has not been dispatched.');
+      if (truck.customer_id !== Number(payload.customerId)) throw new Error('The invoice customer must match the delivery challan.');
+      if (dc || soId || goodsOf(items).length) throw new Error(`Only HCl and water can be added to ${truck.dc_no}. Bill its goods with "Convert to invoice" on the challan.`);
     }
     // Goods on a challan were checked when it was made, and must always be billable.
     if (soId && !dc) {
       const so = row('SELECT * FROM sales_orders WHERE id = ?', [soId]);
       if (!so || !SO_OPEN.includes(so.status)) throw new Error('That sales order has already been invoiced or cancelled.');
       if (so.customer_id !== Number(payload.customerId)) throw new Error('The invoice customer must match the sales order.');
-      checkSoRemaining(so, items);
+      checkSoRemaining(so, goodsOf(items));
     }
     if (payload.quoteId) {
       const quote = row('SELECT * FROM quotes WHERE id = ?', [Number(payload.quoteId)]);
@@ -112,6 +129,7 @@ export function createInvoice(payload) {
       run('UPDATE invoices SET dc_id = ? WHERE id = ?', [dc.id, result.invoiceId]);
       run("UPDATE delivery_challans SET status = 'Invoiced' WHERE id = ?", [dc.id]);
     }
+    if (truck) run('UPDATE invoices SET for_dc_id = ? WHERE id = ?', [truck.id, result.invoiceId]);
     if (soId) refreshSoStatus(soId);
     if (payload.quoteId) {
       run('UPDATE invoices SET quote_id = ? WHERE id = ?', [Number(payload.quoteId), result.invoiceId]);

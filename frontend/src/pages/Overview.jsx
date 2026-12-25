@@ -2,12 +2,12 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { post, useAction, useApi } from '../api.js';
-import { clockTime, formatINR, formatLakhs, formatNum, lineName, plural } from '../format.js';
+import { clockTime, formatINR, formatLakhs, formatNum, lineName, litres, plural } from '../format.js';
 import { canOpen, seesCosts, useSession } from '../session.js';
 import { Kpi, Loaded, PageHeader, percentOf, toast } from '../ui.jsx';
 import CustomDashboard from './CustomDashboard.jsx';
 import DashboardTabs from './DashboardTabs.jsx';
-import { BatchModal, BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, isLow, runningDraft, sumOutput } from './plantParts.jsx';
+import { BatchModal, BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, dieselNote, isLow, runningDraft, sumOutput } from './plantParts.jsx';
 
 export default function Overview() {
   const { user } = useSession();
@@ -83,7 +83,7 @@ function PlantOverview({ dashboards }) {
               <button type="button" className="btn btn-outline btn-sm" id="quick-receive" onClick={() => navigate('/purchases/receipts')}>+ Receive Material</button>
             </PageHeader>
 
-            <div className={sales ? 'grid-4' : 'grid-2'}>
+            <div className={sales ? 'grid-5' : 'grid-3'}>
               <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={`≈ ${daysOfCover(data)} days of production`} />
               <Kpi
                 label={`Produced ${period} (Emulsion / PMB)`} value={`${formatNum(output('Line 1'), 1)} / ${formatNum(output('Line 2'), 1)} MT`}
@@ -91,10 +91,11 @@ function PlantOverview({ dashboards }) {
               />
               {sales && (
                 <>
-                  <SalesKpi filter="all" label="Dispatched today" value={`${formatNum(sales.dispatchedTodayMt, 1)} MT`} meta={`${sales.dispatchedTodayTrucks} loads out of the plant`} />
-                  <SalesKpi filter="open" label="Unpaid invoices" value={formatLakhs(sales.receivables)} meta={`${sales.overdueCount} overdue`} />
+                  <LinkKpi to="/sales/invoices?filter=all" label="Dispatched today" value={`${formatNum(sales.dispatchedTodayMt, 1)} MT`} meta={`${sales.dispatchedTodayTrucks} loads out of the plant`} />
+                  <LinkKpi to="/sales/invoices?filter=open" label="Unpaid invoices" value={formatLakhs(sales.receivables)} meta={`${sales.overdueCount} overdue`} />
                 </>
               )}
+              <LinkKpi to="/diesel" label="Diesel in stock" value={litres(data.diesel.stock)} meta={dieselNote(data.diesel)} />
             </div>
 
             <div className="grid-2">
@@ -153,10 +154,10 @@ function PlantOverview({ dashboards }) {
   );
 }
 
-function SalesKpi({ filter, label, value, meta }) {
+function LinkKpi({ to, label, value, meta }) {
   const navigate = useNavigate();
   return (
-    <button type="button" className="card kpi-link" onClick={() => navigate(`/sales/invoices?filter=${filter}`)}>
+    <button type="button" className="card kpi-link" onClick={() => navigate(to)}>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">{value}</div>
       <div className="kpi-meta">{meta}</div>

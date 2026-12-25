@@ -4,6 +4,7 @@ import { manager, readJson } from '../middleware/access.js';
 import * as auth from '../controllers/auth.js';
 import * as demo from '../controllers/demo.js';
 import dashboards from './dashboards.js';
+import diesel from './diesel.js';
 import production from './production.js';
 import purchases from './purchases.js';
 import qc from './qc.js';
@@ -16,6 +17,6 @@ router.post('/login', readJson, auth.login);
 router.post('/logout', auth.logout);
 router.post('/demo/reset', manager, demo.reset);
 
-router.use(dashboards, production, purchases, qc, sales);
+router.use(dashboards, diesel, production, purchases, qc, sales);
 
 export default router;

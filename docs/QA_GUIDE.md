@@ -4,7 +4,7 @@ How to check a change without testing the whole ERP again. Written after the ful
 
 ## 1. How to check a change
 
-The ERP is moving to a server (`backend/`) with new screens (`frontend/`). Run these every time; together they take about a minute.
+The ERP is moving to a server (`backend/`) with new screens (`frontend/`). Run these every time; together they take about a minute and a half.
 
 ```
 npm test             all business rules, sign-in, and what each role may see or save
@@ -50,6 +50,14 @@ A full QA of everything is only needed when the storage changes (for example a m
 10. One product has one rate per document. Every rate and quantity is above 0.
 11. "To invoice" and "on order" totals count only what is still left.
 
+**HCl, water, trucks and diesel**
+
+- HCl (kg) and water (L) are billed on invoices only. They move no stock, are never added to tonnes, do not count against an order and cannot be returned; correct a wrong bill with a credit note.
+- An extra bill for a truck holds only HCl and water, and is for the customer on its challan.
+- Every issued invoice is on exactly one line of the truck list, so its balances add up to the receivables. A truck is "Not billed" until the invoice for its goods is issued.
+- Diesel stock is received less used, and may not go below zero on any day, also after an entry with an earlier date or a deletion.
+- The daily report opens diesel where the day before closed. Credit notes used on an invoice are not money received.
+
 **Money**
 
 12. Rates and amounts are rounded to the paisa, line by line, and the total is the sum of the printed lines. Quantities have 3 decimals (1 kg).
@@ -66,7 +74,8 @@ A full QA of everything is only needed when the storage changes (for example a m
 
 | | Operator | QC | Manager |
 |---|---|---|---|
-| Pages | Overview, New Production Batch, Purchases | QC only | All |
+| Pages | Overview, New Production Batch, Purchases, Diesel | QC only | All |
+| Delete a diesel entry | No | No | Yes |
 | Costs on Overview, batch details, QC | No | No | Yes |
 | Sales figures | No | No | Yes |
 
@@ -98,11 +107,15 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - A new server database is completely empty. Tanks, products and opening stock have to be entered before go-live.
 - Records saved before 25 Dec 2026 keep their old UTC times (5 h 30 min early).
 - An invoice drafted earlier keeps its date when issued; an expired quote can still be accepted; a half-received purchase order cannot be closed by hand. These wait for the owner's decision.
+- The daily report shows tank levels as they are now, also for an earlier day: past levels are not kept.
+- HCl and water are billed with 18% GST like everything else. The accountant has to confirm the rate and the HSN codes (28061000, 22019090) before go-live.
+- Diesel is counted in litres only, without cost.
 - Not covered so far: browsers other than Chrome, touch dragging of dashboard cards.
 
 ## 5. Where things are
 
 - `backend/routes/` the addresses and who may use them · `backend/controllers/` take the request and send the answer, no rules in here · `backend/models/` all rules, calculations and SQL · `backend/views/` which prices each role may see
+- **A new column:** put it in `backend/storage/schema.js` and add an `addColumn` line there, so existing databases get it too
 - `backend/storage/db.js` the only file that opens the database · `backend/storage/files.js` the only file that stores uploads · `backend/config.js` the settings
 - **A new address:** model function first (with a test), then a one-line controller, then the route with `manager`, `plantStaff`, `qcStaff` or `everyone` in front
 - `shared/plant.js` what server and screens both need (tax totals, lot numbers, dates)

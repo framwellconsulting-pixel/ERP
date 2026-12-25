@@ -1,9 +1,9 @@
 // The pop-up windows of the sales pages. s: see Sales.jsx.
 import { COMPANY_STATE, computeTotals } from '../../../shared/plant.js';
 import { post, useApi } from '../api.js';
-import { amountInWords, formatDate, formatINR, formatMoney, formatMt, num, today } from '../format.js';
+import { amountInWords, exactQty, formatDate, formatINR, formatMoney, formatMt, num, today } from '../format.js';
 import { Field, FormModal, Modal, useForm } from '../ui.jsx';
-import { PAYMENT_MODES, STATES, Status, TERMS, isOpenInvoice, useSend } from './salesParts.jsx';
+import { PAYMENT_MODES, STATES, Status, TERMS, hasGoods, isOpenInvoice, issuedText, useSend } from './salesParts.jsx';
 
 const COMPANY = { name: 'PetroChem Specialities & Bitumens Pvt. Ltd.', address: 'Plant 1, MIDC Industrial Area, Maharashtra', gstin: '27AAACP4321Q1ZP' };
 const gap = { marginTop: 12 };
@@ -126,7 +126,7 @@ export function ReceivePaymentWindow({ s }) {
 // ---------- Returns and credit notes ----------
 
 export function SalesReturnWindow({ s, invoiceId }) {
-  const issued = s.ctx.invoices.filter((i) => i.status !== 'Draft');
+  const issued = s.ctx.invoices.filter(hasGoods);
   const { form, set, bind } = useForm({ invoiceId: String(invoiceId ?? issued[0].id), date: s.ctx.today, reason: '', restock: false, qty: {} });
   const { data: invoice } = useApi(`/invoices/${form.invoiceId}`);
   const save = async () => {
@@ -252,7 +252,7 @@ export function InvoiceWindow({ s, id }) {
       <div className="invoice-toolbar">
         <Status kind="invoice" status={inv.display_status} />
         <div className="row-actions">
-          {inv.status === 'Draft' && <button type="button" className="btn btn-primary btn-sm" id="iv-issue" disabled={busy} onClick={() => send(`/invoices/${inv.id}/issue`, {}, 'Invoice issued and finished stock dispatched.')}>Issue invoice</button>}
+          {inv.status === 'Draft' && <button type="button" className="btn btn-primary btn-sm" id="iv-issue" disabled={busy} onClick={() => send(`/invoices/${inv.id}/issue`, {}, issuedText(inv))}>Issue invoice</button>}
           {isOpenInvoice(inv) && <button type="button" className="btn btn-primary btn-sm" id="iv-pay" onClick={() => s.open(<PaymentWindow s={s} invoice={inv} />)}>Record payment</button>}
           {inv.status !== 'Draft' && inv.returnable.some((r) => r.returnable > 0) && <button type="button" className="btn btn-outline btn-sm" id="iv-return" onClick={() => s.open(<SalesReturnWindow s={s} invoiceId={inv.id} />)}>Sales return</button>}
           <button type="button" className="btn btn-outline btn-sm" id="iv-print" onClick={() => window.print()}>Print / Save PDF</button>
@@ -308,7 +308,7 @@ function InvoiceSheet({ inv }) {
           <thead><tr><th>#</th><th>Item &amp; description</th><th>HSN</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Amount</th></tr></thead>
           <tbody>
             {inv.items.map((it, i) => (
-              <tr key={it.id}><td>{i + 1}</td><td>{it.description}</td><td>{it.hsn}</td><td className="num">{formatMt(it.qty)} MT</td><td className="num">{formatMoney(it.rate)}</td><td className="num">{formatMoney(it.amount)}</td></tr>
+              <tr key={it.id}><td>{i + 1}</td><td>{it.description}</td><td>{it.hsn}</td><td className="num">{exactQty(it.qty, it.unit)}</td><td className="num">{formatMoney(it.rate)}</td><td className="num">{formatMoney(it.amount)}</td></tr>
             ))}
           </tbody>
         </table>

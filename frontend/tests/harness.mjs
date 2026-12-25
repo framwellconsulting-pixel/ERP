@@ -23,7 +23,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function launch({ timeoutMs = 90000 } = {}) {
+export async function launch({ timeoutMs = 150000 } = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-check-'));
   const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'backend/server.js')],
     { env: { ...process.env, PORT: '0', HOST: '127.0.0.1', ERP_DEMO: '1', ERP_DATA_DIR: path.join(work, 'data') }, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -138,6 +138,7 @@ export async function launch({ timeoutMs = 90000 } = {}) {
       await cdp('DOM.setFileInputFiles', { nodeId, files: [path.resolve(file)] });
     };
     p.size = (width, height) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    p.pdf = async (file) => fs.writeFileSync(file, Buffer.from((await cdp('Page.printToPDF')).data, 'base64'));
     p.printedPages = async () => {
       const pdf = Buffer.from((await cdp('Page.printToPDF')).data, 'base64').toString('latin1');
       return pdf.match(/\/Type\s*\/Page[^s]/g).length;

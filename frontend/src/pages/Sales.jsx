@@ -11,9 +11,9 @@ import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearch
 import { useApi } from '../api.js';
 import { Loaded, PageHeader, toast } from '../ui.jsx';
 import SalesForm from './SalesForm.jsx';
-import { Challans, Credits, Customers, Invoices, Orders, Payments, Quotes, Returns, Subscriptions } from './salesLists.jsx';
+import { Challans, Credits, Customers, Invoices, Orders, Payments, Quotes, Returns, Subscriptions, Trucks } from './salesLists.jsx';
 import { CreditNoteWindow, CustomerWindow, InvoiceWindow, ReceivePaymentWindow, SalesReturnWindow, SubscriptionWindow } from './salesWindows.jsx';
-import { isOpenInvoice } from './salesParts.jsx';
+import { hasGoods, isOpenInvoice } from './salesParts.jsx';
 
 // "New" opens a form page, or a window when add is given.
 const TABS = {
@@ -23,9 +23,10 @@ const TABS = {
   orders: { label: 'Sales Orders', newLabel: '+ New sales order', List: Orders },
   challans: { label: 'Delivery Challans', newLabel: '+ New delivery challan', List: Challans },
   invoices: { label: 'Invoices', newLabel: '+ New invoice', List: Invoices },
+  trucks: { label: 'Trucks', newLabel: '+ New delivery challan', List: Trucks, newTab: 'challans' },
   returns: {
     label: 'Sales Returns', newLabel: '+ New sales return', List: Returns, add: (s) => <SalesReturnWindow s={s} />,
-    missing: (ctx) => !ctx.invoices.some((i) => i.status !== 'Draft') && 'There are no issued invoices to return goods against.'
+    missing: (ctx) => !ctx.invoices.some(hasGoods) && 'There are no issued invoices to return goods against.'
   },
   payments: {
     label: 'Payments Received', newLabel: '+ Record payment', List: Payments, add: (s) => <ReceivePaymentWindow s={s} />,
@@ -33,10 +34,10 @@ const TABS = {
   },
   credits: { label: 'Credit Notes', newLabel: '+ New credit note', List: Credits, add: (s) => <CreditNoteWindow s={s} /> }
 };
-// Three plain tabs and three with a menu.
+// Four plain tabs and three with a menu.
 const BAR = [
   ['Customers', ['customers']], ['Quotes', ['quotes']], ['Subscriptions', ['subscriptions']],
-  ['Sales Orders', ['orders', 'challans']], ['Invoices', ['invoices', 'returns']], ['Payments', ['payments', 'credits']]
+  ['Sales Orders', ['orders', 'challans']], ['Trucks', ['trucks']], ['Invoices', ['invoices', 'returns']], ['Payments', ['payments', 'credits']]
 ];
 
 export default function Sales() {
@@ -61,7 +62,7 @@ function TabPage({ tab, ctx }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [openWindow, open] = useState(null);
-  const { label, newLabel, List, add, missing } = TABS[tab];
+  const { label, newLabel, newTab = tab, List, add, missing } = TABS[tab];
 
   // What every list and window works with. open(<Window />) shows a window; done() says what was saved and loads the page again.
   const s = {
@@ -80,7 +81,7 @@ function TabPage({ tab, ctx }) {
   useEffect(() => { if (justSaved) open(<InvoiceWindow s={s} id={justSaved} />); }, [justSaved]);
 
   const addNew = () => {
-    if (!add) navigate(`/sales/${tab}/new`);
+    if (!add) navigate(`/sales/${newTab}/new`);
     else if (missing?.(ctx)) toast(missing(ctx));
     else open(add(s));
   };

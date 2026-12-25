@@ -101,7 +101,7 @@ test('every address needs a login, and each role reaches only its own pages', as
     '/overview': ['Manager', 'Operator'], '/batches/form': ['Manager', 'Operator'], '/receipts/form': ['Manager', 'Operator'],
     '/purchase-orders': ['Manager', 'Operator'], '/boms': ['Manager', 'Operator'], '/qc': ['Manager', 'QC'],
     '/sales': ['Manager'], '/invoices/1': ['Manager'], '/widgets': ['Manager'], '/dashboards': ['Manager'], '/inventory': ['Manager'],
-    '/qc/counts': ['Manager', 'Operator', 'QC']
+    '/qc/counts': ['Manager', 'Operator', 'QC'], '/diesel': ['Manager', 'Operator'], '/daily-report': ['Manager']
   };
   for (const [address, allowed] of Object.entries(pages)) {
     assert.equal((await call(null, 'GET', address)).status, 401, address);
@@ -110,7 +110,7 @@ test('every address needs a login, and each role reaches only its own pages', as
     }
   }
   const actions = [['/customers', 'Operator'], ['/payments', 'Operator'], ['/invoices', 'QC'], ['/receipts', 'QC'], ['/batches', 'QC'], ['/boms', 'QC'],
-    ['/purchase-orders', 'QC'], ['/demo/reset', 'Operator'], ['/demo/reset', 'QC'], ['/qc/1/decision', 'Operator'], ['/dashboards', 'Operator']];
+    ['/purchase-orders', 'QC'], ['/demo/reset', 'Operator'], ['/demo/reset', 'QC'], ['/qc/1/decision', 'Operator'], ['/dashboards', 'Operator'], ['/diesel', 'QC']];
   for (const [address, role] of actions) assert.equal((await as(role)('POST', address, {})).status, 403, `${role} ${address}`);
   assert.equal((await manager('GET', '/nothing-here')).status, 404);
 });

@@ -465,6 +465,13 @@ body {
   margin-bottom: 16px;
 }
 
+.grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -994,6 +1001,7 @@ th.num { text-align: right; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 td.row-actions { display: table-cell; text-align: right; white-space: normal; width: 1%; min-width: 230px; }
 td.row-actions:empty { min-width: 0; }
+td.row-actions.tight { min-width: 206px; }
 .table-wrap td > div:not(.po-line):not(.page-subtitle) { white-space: nowrap; }
 td.row-actions .btn { margin: 2px 0 2px 4px; }
 td.num, td > strong:first-child { white-space: nowrap; }
@@ -1009,8 +1017,8 @@ td.num, td > strong:first-child { white-space: nowrap; }
 .po-line-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin-bottom: 3px; }
 
 /* Editable line-item tables */
-.edit-table td { padding: 6px 8px; vertical-align: middle; }
-.edit-table th.item-col { min-width: 280px; }
+.edit-table td { padding: 6px 7px; vertical-align: middle; }
+.edit-table th.item-col { min-width: 274px; }
 .edit-table input, .edit-table select { min-height: 36px; }
 .edit-table td.num input { text-align: right; }
 input.compact, select.compact { min-height: 32px; padding: 4px 8px; max-width: 120px; }
@@ -1178,7 +1186,8 @@ td.num input.compact { margin-left: auto; display: block; }
 .dash-switcher .btn { flex-shrink: 0; margin-bottom: 6px; }
 
 .kpi-link {
-  display: block;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   text-align: left;
   font: inherit;
@@ -1337,7 +1346,31 @@ td.num input.compact { margin-left: auto; display: block; }
 .mini-line-stats { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: 12.5px; color: var(--text-muted); }
 .mini-line-stats strong { color: var(--text); }
 
-/* Print: only the invoice sheet */
+/* Diesel */
+#diesel-form { margin-bottom: 16px; }
+.diesel-entry { display: grid; grid-template-columns: 130px 160px 130px minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+.edit-table .dl-qty { min-width: 70px; padding-right: 6px; }
+.edit-table .dl-rate { min-width: 74px; padding-right: 6px; }
+.edit-table .dl-prod { padding-left: 6px; padding-right: 2px; }
+.edit-table .input-suffix span { padding: 0 7px; }
+.nowrap { white-space: nowrap; }
+.line-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.link-btn { padding: 0; border: none; background: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+
+/* Daily report */
+.report-sheet { padding: 24px; }
+.report-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; padding-bottom: 14px; border-bottom: 2px solid #111827; }
+.report-head h2 { margin: 0; }
+.report-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 16px 0 4px; }
+.report-figures strong { font-size: 17px; }
+.report-section { margin-top: 18px; }
+.report-section h3 { margin: 0 0 6px; font-size: 14px; }
+.report-section h3 .page-subtitle { font-weight: 400; }
+.report-section td:first-child { white-space: nowrap; }
+#rep-date { width: auto; }
+
+/* Print: only the invoice sheet or the daily report */
 @media print {
   /* The page behind the invoice would print as blank sheets. */
   body:has(.print-area) > :not(:has(.print-area)) { display: none; }
@@ -1346,13 +1379,21 @@ td.num input.compact { margin-left: auto; display: block; }
   .print-area { position: absolute; left: 0; top: 0; width: 100%; border: none; }
   .modal-backdrop { background: none; position: static; }
   .modal-dialog { max-height: none; overflow: visible; box-shadow: none; }
+  /* The report can run over several sheets, so it stays in the page and everything around it is taken out. */
+  body:has(.report-sheet) :is(.topbar, .sidebar, .page-header) { display: none; }
+  body:has(.report-sheet) :is(.erp-shell, .erp-body, .main-content) { display: block; min-height: 0; padding: 0; overflow: visible; }
+  .report-sheet { position: static; padding: 0; box-shadow: none; }
+  .report-sheet .table-wrap { overflow: visible; }
+  .report-sheet tr, .report-sheet h3, .report-figures { break-inside: avoid; break-after: auto; }
+  .report-sheet h3 { break-after: avoid; }
 }
 
 /* Responsive */
 .mobile-only { display: none; }
 
 @media (max-width: 1100px) {
-  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-4, .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .diesel-entry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .widget.span-3, .widget.span-4 { grid-column: span 2; }
   .widget-lib { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1372,6 +1413,7 @@ td.num input.compact { margin-left: auto; display: block; }
     transition: left 0.2s ease;
   }
   .sidebar.open { left: 0; }
+  .report-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-2, .form-grid-3, .form-grid-2, .stepper, .line-metrics {
     grid-template-columns: 1fr;
   }

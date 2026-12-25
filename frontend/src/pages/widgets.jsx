@@ -1,8 +1,8 @@
 // The widget library for custom dashboards. render(d, openBatch) gets the data of GET /api/widgets.
 // Render functions must not use hooks: a fault in one shows a message in that widget only.
-import { formatDate, formatINR, formatLakhs, formatNum, lineName, today } from '../format.js';
+import { formatDate, formatINR, formatLakhs, formatNum, lineName, litres, today } from '../format.js';
 import { Badge, percentOf } from '../ui.jsx';
-import { BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, isLow, runningDraft, sumOutput } from './plantParts.jsx';
+import { BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, dieselNote, isLow, runningDraft, sumOutput } from './plantParts.jsx';
 
 const kpi = (label, value, meta, tone = '') => (
   <>
@@ -56,6 +56,10 @@ export const WIDGETS = {
   'kpi-bitumen': {
     title: 'Bitumen in stock', category: 'Inventory', size: 1, desc: 'Total bitumen across tanks and days of cover.',
     render: (d) => kpi('Bitumen in stock', `${formatNum(bitumenStock(d.tanks), 1)} MT`, `≈ ${daysOfCover(d)} days of production`)
+  },
+  'kpi-diesel': {
+    title: 'Diesel in stock', category: 'Inventory', size: 1, desc: 'Litres in stock, used today and days left.',
+    render: (d) => kpi('Diesel in stock', litres(d.diesel.stock), dieselNote(d.diesel))
   },
   'kpi-produced': {
     title: 'Produced today', category: 'Production', size: 1, desc: 'Emulsion and PMB output from today’s batches.',

@@ -11,7 +11,9 @@ const MENU = [
   ['production', '⚙', 'New Production Batch'],
   ['purchases', '⬇', 'Purchases'],
   ['qc', '✓', 'QC Dashboard'],
-  ['sales', '₹', 'Sales']
+  ['sales', '₹', 'Sales'],
+  ['diesel', '◒', 'Diesel'],
+  ['report', '▤', 'Daily Report']
 ];
 
 export default function App() {

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { addDays } from '../../../shared/plant.js';
 import { formatDate, formatINR, formatLakhs, formatNum } from '../format.js';
 import { Badge, ConfirmModal, Kpi, toast } from '../ui.jsx';
-import { Items, List, RowButton, Status, filterFrom, isOpenInvoice, monthStart, qtyOf, sum, useSend } from './salesParts.jsx';
+import { Items, List, RowButton, Status, filterFrom, isOpenInvoice, issuedText, monthStart, qtyOf, sum, useSend } from './salesParts.jsx';
 import { ApplyCreditWindow, DispatchWindow, InvoiceWindow, PaymentWindow, RefundWindow, creditProblem } from './salesWindows.jsx';
 
 const same = (...labels) => labels.map((l) => [l, l]);
@@ -290,6 +290,65 @@ export function Challans({ s, params }) {
   );
 }
 
+// ---------- Trucks ----------
+
+const TRUCK_FILTERS = [['all', 'All'], ['Not billed', 'Not billed'], ['due', 'Balance due'], ['Paid', 'Paid']];
+
+/** Every truck that left, with its challan, its invoices and what is still to be paid. */
+export function Trucks({ s, params }) {
+  const navigate = useNavigate();
+  const { ctx, open } = s;
+  const { trucks } = ctx;
+  const filter = filterFrom(params, TRUCK_FILTERS);
+  const due = trucks.filter((t) => t.balance > 0);
+  const unbilled = trucks.filter((t) => t.status === 'Not billed');
+  const today = trucks.filter((t) => t.date === ctx.today && (t.dc_id || t.qty_mt > 0));
+  const month = trucks.filter((t) => t.date >= monthStart(ctx.today));
+
+  const row = (t) => {
+    const toPay = t.invoices.map((i) => ctx.invoices.find((x) => x.id === i.id)).find(isOpenInvoice);
+    const goodsBilled = t.invoices.some((i) => ctx.invoices.find((x) => x.id === i.id).dc_id);
+    return (
+      <tr key={t.key}>
+        <td className="nowrap"><strong>{t.vehicle_no || '—'}</strong>{t.driver && <Sub>{t.driver}</Sub>}</td>
+        <td className="nowrap">{t.dc_no || 'No challan'}<Sub>{formatDate(t.date)}</Sub></td>
+        <td>{t.customer_name}{t.qty_mt > 0 && <Sub>{t.grades} · {formatNum(t.qty_mt, 2)} MT</Sub>}</td>
+        <td className="nowrap">
+          {t.invoices.map((i) => <div key={i.id}><button type="button" className="link-btn" onClick={() => open(<InvoiceWindow s={s} id={i.id} />)}>{i.invoice_no}</button>{i.status === 'Draft' && ' (draft)'}</div>)}
+          {!t.invoices.length && '—'}
+        </td>
+        <td className="num">{formatINR(t.billed)}</td>
+        <td className="num">{formatINR(t.paid)}</td>
+        <td className="num"><strong>{formatINR(t.balance)}</strong></td>
+        <td><Status kind="invoice" status={t.status} /></td>
+        <td className="row-actions tight">
+          {t.dc_id && !goodsBilled && <RowButton tone="primary" onClick={() => navigate(`/sales/invoices/new?dc=${t.dc_id}`)}>Bill goods</RowButton>}
+          {t.dc_id && <RowButton onClick={() => navigate(`/sales/invoices/new?truck=${t.dc_id}`)}>+ HCl / water</RowButton>}
+          {toPay && <RowButton onClick={() => open(<PaymentWindow s={s} invoice={toPay} />)}>Payment</RowButton>}
+        </td>
+      </tr>
+    );
+  };
+
+  const shows = (t) => filter === 'all' || (filter === 'due' ? t.balance > 0 : t.status === filter);
+  return (
+    <>
+      <div className="grid-4">
+        <Kpi label="Trucks today" value={today.length} meta={`${formatNum(sum(today, (t) => t.qty_mt), 1)} MT sent out`} />
+        <Kpi label="Not billed" value={unbilled.length} tone={unbilled.length ? 'text-warning' : ''} meta="goods left, no invoice issued" />
+        <Kpi label="Balance on trucks" value={formatLakhs(sum(due, (t) => t.balance))} meta={`${due.length} trucks with money due`} />
+        <Kpi label="Billed this month" value={formatLakhs(sum(month, (t) => t.billed))} meta={`${month.length} trucks, incl. GST`} />
+      </div>
+      <List
+        tab="trucks" filters={TRUCK_FILTERS} filter={filter} heads={['Vehicle · driver', 'Challan', 'Customer', 'Invoice', '#Billed', '#Paid', '#Balance', 'Status', '']}
+        rows={trucks.filter(shows).map(row)} empty="No trucks match this filter."
+      >
+        <p className="page-subtitle" style={{ marginTop: 10 }}>One line per truck that left on a challan, and per invoice made without one. Amounts include GST. Paid includes credit notes used on the invoice.</p>
+      </List>
+    </>
+  );
+}
+
 // ---------- Invoices ----------
 
 const INVOICE_FILTERS = [['all', 'All'], ['open', 'Open'], ...same('Overdue', 'Paid', 'Draft')];
@@ -309,13 +368,13 @@ export function Invoices({ s, params }) {
       <td><strong>{i.invoice_no}</strong>{i.so_no && <Sub>{i.so_no}</Sub>}</td>
       <td>{formatDate(i.invoice_date)}</td>
       <td>{i.customer_name}</td>
-      <td className="num">{formatNum(i.qty_mt, 2)} MT</td>
+      <td className="num">{i.qty_mt > 0 ? `${formatNum(i.qty_mt, 2)} MT` : '—'}</td>
       <td className={i.display_status === 'Overdue' ? 'text-danger' : ''}>{formatDate(i.due_date)}</td>
       <td className="num">{formatINR(i.total)}</td>
       <td className="num">{i.status === 'Draft' ? '—' : formatINR(i.balance)}</td>
       <td><Status kind="invoice" status={i.display_status} /></td>
       <td className="row-actions">
-        {i.status === 'Draft' && <RowButton tone="primary" disabled={busy} onClick={() => send(`/invoices/${i.id}/issue`, {}, 'Invoice issued and finished stock dispatched.')}>Issue</RowButton>}
+        {i.status === 'Draft' && <RowButton tone="primary" disabled={busy} onClick={() => send(`/invoices/${i.id}/issue`, {}, issuedText(i))}>Issue</RowButton>}
         {isOpenInvoice(i) && <RowButton onClick={() => open(<PaymentWindow s={s} invoice={i} />)}>Record payment</RowButton>}
       </td>
     </tr>

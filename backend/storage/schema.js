@@ -1,5 +1,10 @@
 // The database tables.
-import { exec } from './db.js';
+import { exec, rows } from './db.js';
+
+// CREATE TABLE leaves an existing table as it is, so a column added later has to be added to older databases here.
+function addColumn(table, column, type) {
+  if (!rows(`PRAGMA table_info(${table})`).some((c) => c.name === column)) exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
 
 export function createSchema() {
   exec(`
@@ -202,7 +207,8 @@ export function createSchema() {
       created_at TEXT NOT NULL,
       dc_id INTEGER,
       quote_id INTEGER,
-      subscription_id INTEGER
+      subscription_id INTEGER,
+      for_dc_id INTEGER
     );
     CREATE TABLE IF NOT EXISTS invoice_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -343,5 +349,15 @@ export function createSchema() {
       decided_at TEXT,
       stock_posted INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS diesel_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      log_date TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      litres REAL NOT NULL,
+      details TEXT NOT NULL,
+      entered_by TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
+  addColumn('invoices', 'for_dc_id', 'INTEGER'); // an extra bill (HCl, water) for the truck of this challan
 }

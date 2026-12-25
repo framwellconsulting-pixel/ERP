@@ -2,6 +2,7 @@
 import { rows, row, run, transaction } from '../storage/db.js';
 import { nowStamp, nextDocNo, checkDate, computeTotals } from './common.js';
 import { insertInvoiceRow } from './invoices.js';
+import { isProduct } from './products.js';
 
 const SUB_FREQUENCIES = { Weekly: { days: 7 }, Monthly: { months: 1 }, Quarterly: { months: 3 } };
 
@@ -39,7 +40,7 @@ export function saveSubscription(payload) {
   return transaction(() => {
     const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
     if (!customer) throw new Error('Select a customer for this subscription.');
-    if (!row('SELECT id FROM products WHERE id = ?', [Number(payload.productId)])) throw new Error('Select a product.');
+    if (!isProduct(payload.productId)) throw new Error('Select a product.');
     const qty = Number(payload.qty);
     const rate = Number(payload.rate);
     if (!(qty > 0)) throw new Error('Quantity per billing must be more than 0 MT.');

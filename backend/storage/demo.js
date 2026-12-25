@@ -14,6 +14,8 @@ import { saveQuote, setQuoteStatus, convertQuoteToOrder } from '../models/quotes
 import { saveChallan } from '../models/challans.js';
 import { createSalesReturn } from '../models/salesReturns.js';
 import { createInvoice, issueInvoice, recordPayment } from '../models/invoices.js';
+import { ensureChargeItems, getChargeItems } from '../models/products.js';
+import { saveDiesel } from '../models/diesel.js';
 
 // Nothing below writes stock, QC or money figures directly. The history is replayed through the same
 // functions the screens use (receipt → QC → lot, batch → QC → tank, challan → invoice → payment), with
@@ -590,11 +592,43 @@ function simulatePlant() {
   return skipped;
 }
 
+// HCl and water billed on separate invoices for the latest trucks: one paid, one part paid, one open.
+function seedCharges() {
+  const today = dateOffset(0);
+  const [hcl, water] = getChargeItems();
+  rows("SELECT id, customer_id, vehicle_no FROM delivery_challans WHERE status = 'Invoiced' ORDER BY id DESC LIMIT 3").reverse().forEach((dc, i) => {
+    const { invoiceId, totals } = createInvoice({
+      customerId: dc.customer_id, forDcId: dc.id, vehicleNo: dc.vehicle_no, invoiceDate: today, dueDate: today, issue: true,
+      items: [{ productId: hcl.id, qty: 120 + i * 15, rate: 45 }, { productId: water.id, qty: 5000 + i * 1000, rate: 0.35 }]
+    });
+    const paid = [totals.total, 3000, 0][i];
+    if (paid) recordPayment({ invoiceId, amount: paid, mode: 'UPI', reference: `UPI${4400 + i}`, date: today });
+  });
+}
+
+// About 300 L a day, and a 4,000 L tanker every twelve days.
+function seedDiesel() {
+  for (let day = -(DEMO_PRODUCTION_DAYS - 1); day <= 0; day += 1) {
+    const n = day + DEMO_PRODUCTION_DAYS - 1;
+    const enter = (hour, entry) => {
+      if (day < 0) setClock(Math.floor(now().getTime() / DAY_MS) * DAY_MS + day * DAY_MS + hour * 60 * MIN_MS);
+      saveDiesel({ date: dateOffset(0), ...entry });
+      setClock(null);
+    };
+    if (n % 12 === 0) enter(9, { kind: 'Received', litres: 4000, details: `HP Fuels, bill HPF-${2210 + n}`, enteredBy: 'P. Gaikwad' });
+    enter(11, { kind: 'Used', litres: 190 + ((n * 37) % 50), details: 'Hot oil heater', enteredBy: 'A. Patel' });
+    if (n % 3 !== 1) enter(16, { kind: 'Used', litres: 60 + ((n * 23) % 45), details: n % 2 ? 'Wheel loader' : 'Generator', enteredBy: 'A. Patel' });
+  }
+}
+
 function seedDemo() {
   setSeeding(true);
   try {
     seedMasters();
+    ensureChargeItems();
     setStat('seed_skipped', simulatePlant());
+    seedCharges();
+    seedDiesel();
   } finally {
     setSeeding(false);
     setClock(null);
@@ -604,7 +638,7 @@ function seedDemo() {
 }
 
 const ALL_TABLES = [
-  'qc_requests', 'dashboards', 'subscriptions', 'credit_notes', 'sr_items', 'sales_returns', 'dc_items', 'delivery_challans',
+  'diesel_log', 'qc_requests', 'dashboards', 'subscriptions', 'credit_notes', 'sr_items', 'sales_returns', 'dc_items', 'delivery_challans',
   'quote_items', 'quotes', 'payments', 'invoice_items', 'invoices', 'so_items', 'sales_orders', 'customers', 'po_items',
   'purchase_orders', 'bom_components', 'boms', 'products', 'batch_materials', 'production_batches', 'goods_receipts',
   'raw_material_lots', 'suppliers', 'tanks', 'daily_metrics', 'summary_stats'

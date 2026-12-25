@@ -48,10 +48,10 @@ async function pmbBatch(remarks) {
 const checks = {
   async 'Every page opens, on a computer and on a phone'() {
     const p = await b.login('Manager');
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales', 'diesel', 'report']);
     const pages = [
-      '/overview', '/production?line=Line+1', '/production?line=Line+2', '/purchases/receipts', '/purchases/bom', '/purchases/bom/new', '/purchases/orders', '/qc/purchase', '/qc/production?filter=all', '/inventory',
-      ...['customers', 'quotes', 'subscriptions', 'orders', 'challans', 'invoices', 'returns', 'payments', 'credits', 'quotes/new', 'orders/new', 'challans/new', 'invoices/new'].map((x) => `/sales/${x}`)
+      '/overview', '/production?line=Line+1', '/production?line=Line+2', '/purchases/receipts', '/purchases/bom', '/purchases/bom/new', '/purchases/orders', '/qc/purchase', '/qc/production?filter=all', '/inventory', '/diesel', '/report',
+      ...['customers', 'quotes', 'subscriptions', 'orders', 'challans', 'trucks', 'invoices', 'returns', 'payments', 'credits', 'quotes/new', 'orders/new', 'challans/new', 'invoices/new'].map((x) => `/sales/${x}`)
     ];
     for (const [width, height] of [[1360, 900], [390, 844]]) {
       await p.size(width, height);
@@ -84,7 +84,7 @@ const checks = {
     await p.click('[data-demo-role="Operator"]');
     await p.click('#login-form [type=submit]');
     await p.until(`document.querySelector('#quick-receive')`);
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'diesel']);
     assert.ok(!/₹/.test(await p.text(MAIN)), 'nothing left over from the manager');
     await p.ev(`fetch('/api/logout', { method: 'POST' })`); // the session ends while the page is open
     await p.click('[data-page="purchases"]');
@@ -93,10 +93,10 @@ const checks = {
 
   async 'Operator: page access, overview without costs, receipt and batch saved once on a double-click'() {
     const p = await b.login('Operator');
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'diesel']);
     assert.equal(await p.ev(`document.querySelectorAll('#reset-db-btn, .dash-switcher').length`), 0, 'no reset button and no custom dashboards');
     assert.ok(!/₹|cost|invoice|overdue/i.test(await p.text(MAIN)), 'no prices or sales');
-    for (const address of ['/sales/orders', '/qc/purchase', '/inventory', '/nothing']) {
+    for (const address of ['/sales/orders', '/qc/purchase', '/inventory', '/report', '/nothing']) {
       await p.go(address);
       assert.equal(await at(p), '/overview', `${address} is closed to operators`);
     }
@@ -456,6 +456,112 @@ const checks = {
     await saved(p, 'created.');
     assert.equal((await sales('creditNotes', (n) => n.reason === NOTE)).length, 1);
     noErrors(p);
+  },
+
+  async 'Trucks: goods and HCl on one invoice, an extra bill for the same truck, and a payment'() {
+    const p = await b.login('Manager');
+    const vehicle = 'MH-12-WEB-9';
+    const { dcId, dcNo } = await boss.api('/challans', { customerId: 5, dcDate: (await boss.api('/sales')).today, vehicleNo: vehicle, dispatch: true, items: [{ productId: 5, qty: 0.5, rate: 62000 }] });
+    await p.go('/sales/invoices/new');
+    await p.ev(`document.querySelector('.dl-prod').options[5].value`).then((v) => p.fill('.dl-prod', v)); // the longest name
+    await p.fill('.dl-qty', 28.125);
+    await shot(p, 'item table');
+    const over = await p.ev(`(() => { const w = document.querySelector('.edit-table').closest('.table-wrap'); return w.scrollWidth - w.clientWidth; })()`);
+    assert.ok(over <= 0, `the item table is ${over}px too wide`);
+    const truck = async () => (await sales('trucks', (t) => t.dc_id === dcId))[0];
+    const mark = async () => {
+      await p.go('/sales/trucks');
+      await p.ev(`[...document.querySelectorAll('tbody tr')].find((r) => r.innerText.includes('${vehicle}')).id = 'mine'`);
+    };
+
+    await mark();
+    assert.ok((await p.text('#mine')).includes(dcNo) && /Not billed/.test(await p.text('#mine')));
+    const cut = await p.ev(`(() => { const w = document.querySelector('#mine').closest('.table-wrap'); return w.scrollWidth - w.clientWidth; })()`);
+    assert.ok(cut <= 0, `the buttons are cut off by ${cut}px`);
+    await p.press('Bill goods', '#mine');
+    await p.settled();
+    await p.click('#d-add-charge');
+    assert.ok(await p.ev(`document.querySelector('.dl-qty').readOnly && !document.querySelector('#d-lines tr:nth-child(2) .dl-qty').readOnly`), 'only the goods are fixed');
+    await p.fill('#d-lines tr:nth-child(2) .dl-qty', 80);
+    await p.press('Save & issue invoice', '#doc-form');
+    await p.until(`document.querySelector('#d-error')`); // no rate yet
+    await p.fill('#d-lines tr:nth-child(2) .dl-rate', 45.5);
+    assert.ok(/0\.50 MT of goods/.test(await p.text('#d-totals')), 'kilograms are not added to the tonnes');
+    const box = await p.ev(`document.querySelector('.dl-qty').offsetWidth`);
+    assert.ok(box >= 70, `the quantity box is only ${box}px wide`);
+    await shot(p, 'invoice form with HCl');
+    await p.press('Save & issue invoice', '#doc-form', 2);
+    await p.until(`document.querySelector('.invoice-sheet')`);
+    assert.ok(/80 kg/.test(await p.text(MODAL)) && /0\.50 MT/.test(await p.text(MODAL)));
+    near((await truck()).billed, (31000 + 3640) * 1.18, 'billed');
+
+    await mark();
+    await p.press('+ HCl / water', '#mine');
+    await p.settled();
+    assert.ok((await p.text(MAIN)).includes(vehicle));
+    await p.fill('#d-lines tr:nth-child(2) .dl-qty', 4000);
+    await p.fill('#d-lines tr:nth-child(2) .dl-rate', 0.35); // the empty HCl line is left out
+    await shot(p, 'extra bill for a truck');
+    await p.press('Save & issue invoice', '#doc-form', 2);
+    await p.until(`document.querySelector('.invoice-sheet')`);
+    assert.ok(/4,000 L/.test(await p.text(MODAL)) && (await p.text(MODAL)).includes(dcNo));
+    assert.equal(await p.ev(`document.querySelectorAll('.inv-items tbody tr').length + document.querySelectorAll('#iv-return').length`), 1, 'one line, and nothing to return');
+    assert.equal((await truck()).invoices.length, 2, 'one more invoice on the same truck');
+
+    await mark();
+    await p.press('Payment', '#mine');
+    await p.press('Save payment', MODAL, 2);
+    await saved(p, 'Payment recorded');
+    assert.equal((await truck()).status, 'Partially paid');
+    assert.equal(await at(p), '/sales/trucks');
+    noErrors(p);
+  },
+
+  async 'Diesel: received, used, refused and deleted; and the daily report on paper'() {
+    const p = await b.login('Operator');
+    const stock = async () => (await boss.api('/diesel')).summary.stock;
+    const before = await stock();
+    await p.go('/diesel');
+    await p.fill('#dz-kind', 'Received');
+    await p.fill('#dz-litres', 250.5);
+    await p.fill('#dz-details', 'Web check bill');
+    await p.press('Save entry', '#diesel-form', 2);
+    await saved(p, 'Diesel entry saved');
+    near(await stock(), before + 250.5, 'saved once');
+    await p.fill('#dz-kind', 'Used');
+    await p.fill('#dz-litres', 999999);
+    await p.fill('#dz-details', 'Web check use');
+    await p.press('Save entry', '#diesel-form');
+    await p.until(has('not enough diesel'));
+    assert.equal(await p.ev(`document.querySelector('#dz-details').value`), 'Web check use', 'a refused save keeps what was typed');
+    await p.fill('#dz-litres', 50);
+    await p.press('Save entry', '#diesel-form');
+    await p.until(has('Web check use'));
+    await p.settled();
+    near(await stock(), before + 200.5, 'stock');
+    assert.ok(!(await p.text(MAIN)).includes('Delete'), 'only the manager deletes');
+    noErrors(p);
+
+    const m = await b.login('Manager');
+    await m.go('/diesel');
+    await m.ev(`[...document.querySelectorAll('tbody tr')].find((r) => r.innerText.includes('Web check use')).id = 'mine'`);
+    await m.press('Delete', '#mine');
+    await m.press('Delete entry', MODAL, 2);
+    await saved(m, 'Entry deleted.');
+    near(await stock(), before + 250.5, 'back in stock');
+    await m.go('/overview?d=overview');
+    assert.ok(/Diesel in stock/i.test(await m.text(MAIN)));
+
+    await m.go('/report');
+    assert.ok((await m.text('.report-sheet')).includes('Web check bill'));
+    await m.click('#rep-before');
+    await m.until(`location.search.startsWith('?date=')`);
+    await m.settled();
+    assert.ok(!(await m.text('.report-sheet')).includes('Web check bill'), 'the day before');
+    if (shots) await m.pdf(path.join(shots, 'daily-report.pdf'));
+    const pages = await m.printedPages();
+    assert.ok(pages >= 1 && pages <= 3, `${pages} printed pages`);
+    noErrors(m);
   },
 
   async 'Dashboards: every widget, resize, reorder, rename, default and delete'() {

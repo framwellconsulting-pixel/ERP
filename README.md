@@ -10,11 +10,13 @@ An ERP for a bitumen plant that makes bitumen emulsion (Line 1) and polymer modi
 
 | Page | What you can do |
 |---|---|
-| Overview Dashboard | See stock, production, dispatch, unpaid invoices and alerts. Build your own dashboards |
+| Overview Dashboard | See stock, production, dispatch, unpaid invoices, diesel and alerts. Build your own dashboards |
 | New Production Batch | Record a batch on either line, with material cost taken from the oldest lots first |
 | Purchases | Receive raw material, keep bills of materials, plan requirements and create purchase orders |
 | QC Dashboard | Approve or reject receipts and batches, with remarks and a report file |
-| Sales | Customers, quotes, subscriptions, orders, delivery challans, GST invoices, returns, payments and credit notes |
+| Sales | Customers, quotes, subscriptions, orders, delivery challans, GST invoices, returns, payments and credit notes. HCl and water can be billed on an invoice, and Trucks lists every vehicle with its challan, invoices, paid and balance |
+| Diesel | Log the litres received and used. The stock is worked out from the log |
+| Daily Report | One day on one page: production, receipts, trucks, invoices, payments, diesel and tanks. Print it or save it as a PDF |
 
 Stock goes up only after QC approves. Rejected material is never added.
 
@@ -34,7 +36,7 @@ This starts the backend and the frontend together. Open the `Local` address it p
 | Role | Email | Pages |
 |---|---|---|
 | Manager | `manager@petrochem.in` | All, including costs and sales |
-| Operator | `operator@petrochem.in` | Overview (no costs or sales), New Production Batch, Purchases |
+| Operator | `operator@petrochem.in` | Overview (no costs or sales), New Production Batch, Purchases, Diesel |
 | QC | `qc@petrochem.in` | QC Dashboard only, without prices |
 
 The server checks these limits too: a QC sign-in is never sent a price, and an operator never a sales figure. **Reset Demo DB** (Manager only) replaces everything with fresh sample data.

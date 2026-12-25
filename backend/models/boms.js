@@ -2,6 +2,7 @@
 import { rows, row, run, transaction } from '../storage/db.js';
 import { nowStamp, nextDocNo, MATERIALS, materialInfo, round2 } from './common.js';
 import { latestRate, latestPurchaseRate, availableStock, underQcSpotQty, onOrderQty } from './stock.js';
+import { isProduct } from './products.js';
 
 export const nextBomNo = () => nextDocNo('boms', 'bom_no', 'BOM-', 0, 5);
 
@@ -39,7 +40,7 @@ export function insertBom({ bomNo, name, productId, outputQty, description, comp
 
 function validateBom(payload) {
   if (!String(payload.name || '').trim()) throw new Error('Name is required.');
-  if (!row('SELECT id FROM products WHERE id = ?', [Number(payload.productId)])) throw new Error('Select an item to produce.');
+  if (!isProduct(payload.productId)) throw new Error('Select an item to produce.');
   if (!(Number(payload.outputQty) > 0)) throw new Error('Quantity must be greater than zero.');
   const components = payload.components || [];
   if (!components.some((c) => c.material)) throw new Error('Add at least one component with a quantity.');

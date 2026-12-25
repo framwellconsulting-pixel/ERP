@@ -2,6 +2,7 @@
 import { rows, row } from '../storage/db.js';
 import { dateOffset, MATERIALS, round2 } from './common.js';
 import { availableStock, qcReservedMt } from './stock.js';
+import { dieselSummary } from './diesel.js';
 import { getPurchaseOrders } from './purchaseOrders.js';
 import { getSalesContext, salesSummary } from './sales.js';
 import { getQcRequests, qcPendingCounts } from './qc.js';
@@ -56,6 +57,7 @@ export function getDashboardData(range) {
     drafts,
     qcFails,
     sales: salesSummary(),
+    diesel: dieselSummary(),
     metrics
   };
 }

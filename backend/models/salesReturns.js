@@ -4,6 +4,7 @@ import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, round3, lin
 import { tankSpace } from './stock.js';
 import { itemsWithProduct } from './salesItems.js';
 import { insertCreditNote } from './creditNotes.js';
+import { CHARGE } from './products.js';
 
 export function getSalesReturns() {
   return rows(
@@ -13,11 +14,12 @@ export function getSalesReturns() {
   ).map((r) => ({ ...r, items: itemsWithProduct('sr_items', 'sr_id', r.id) }));
 }
 
+// Only goods can come back. HCl and water went into the batch; a wrong bill for them is corrected with a credit note.
 export function returnableQty(invoiceId) {
   const invoiced = rows(
     `SELECT i.product_id, SUM(i.qty) AS qty, SUM(i.qty * i.rate) / SUM(i.qty) AS rate, MAX(i.description) AS description
-       FROM invoice_items i WHERE i.invoice_id = ? GROUP BY i.product_id`,
-    [invoiceId]
+       FROM invoice_items i JOIN products p ON p.id = i.product_id WHERE i.invoice_id = ? AND p.tank_category != ? GROUP BY i.product_id`,
+    [invoiceId, CHARGE]
   );
   return invoiced.map((it) => {
     const returned = row(

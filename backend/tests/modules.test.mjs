@@ -17,10 +17,10 @@ test('seeds BOMs, purchase orders, customers, sales orders and invoices that fol
   assert.ok(sales.invoices.some((i) => i.display_status === 'Paid'));
   assert.ok(sales.invoices.some((i) => i.display_status === 'Overdue'));
 
-  // "Dispatched today" is what left the plant: today's challans, plus today's invoices that have no challan.
+  // "Dispatched today" is what left the plant: today's challans, plus today's invoices for goods that have no challan.
   const loads = sales.challans.filter((d) => ['Dispatched', 'Delivered', 'Invoiced'].includes(d.status) && d.dc_date === today())
     .map((d) => d.items.reduce((s, i) => s + i.qty, 0))
-    .concat(sales.invoices.filter((i) => i.status !== 'Draft' && !i.dc_id && i.invoice_date === today()).map((i) => i.qty_mt));
+    .concat(sales.invoices.filter((i) => i.status !== 'Draft' && !i.dc_id && i.qty_mt > 0 && i.invoice_date === today()).map((i) => i.qty_mt));
   const summary = DB.getDashboardData('today').sales;
   assert.equal(summary.dispatchedTodayTrucks, loads.length);
   assert.equal(summary.dispatchedTodayMt, Math.round(loads.reduce((s, q) => s + q, 0) * 100) / 100);
