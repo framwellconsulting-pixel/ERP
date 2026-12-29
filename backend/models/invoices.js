@@ -1,9 +1,9 @@
 // Invoices and the payments against them.
 import { rows, row, run, transaction } from '../storage/db.js';
 import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, lineAmount, computeTotals } from './common.js';
+import { customerAddresses, sentAddresses, withAddresses } from './addresses.js';
 import { CHARGE } from './products.js';
 import { productsOf, cleanDocItems, checkOneRate, goodsOf, applyStockDeduction } from './salesItems.js';
-import { SO_OPEN, checkSoRemaining, refreshSoStatus } from './salesOrders.js';
 import { returnableQty } from './salesReturns.js';
 
 export function invoiceDisplayStatus(inv, today = dateOffset(0)) {
@@ -17,8 +17,7 @@ export const invoiceMt = (id) => row(
 
 export function getInvoice(id) {
   const invoice = row(
-    `SELECT i.*, c.name AS customer_name, c.gstin AS customer_gstin, c.state AS customer_state, c.city AS customer_city,
-            c.phone AS customer_phone, o.so_no
+    `SELECT i.*, c.name AS customer_name, o.so_no
        FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN sales_orders o ON o.id = i.so_id
       WHERE i.id = ?`,
     [Number(id)]
@@ -26,7 +25,7 @@ export function getInvoice(id) {
   if (!invoice) return null;
   const dcId = invoice.dc_id || invoice.for_dc_id;
   return {
-    ...invoice,
+    ...withAddresses(invoice),
     qty_mt: invoiceMt(invoice.id),
     balance: round2(invoice.total - invoice.amount_paid),
     display_status: invoiceDisplayStatus(invoice),
@@ -46,7 +45,8 @@ export function getPayments() {
   );
 }
 
-export function insertInvoiceRow(payload, { deductStock }) {
+// Bill to and ship to: what the form sent, or else those of the challan or invoice it follows, or else the customer's.
+export function insertInvoiceRow(payload, { deductStock, source }) {
   const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
   if (!customer) throw new Error('Select a customer for this invoice.');
   const items = cleanDocItems(payload.items, { charges: true });
@@ -54,15 +54,17 @@ export function insertInvoiceRow(payload, { deductStock }) {
 
   if (deductStock) applyStockDeduction(items, products);
 
-  const totals = computeTotals(items, customer.state);
+  const addresses = payload.billTo || payload.shipTo ? sentAddresses(payload) : source ? withAddresses(source) : customerAddresses(customer);
+  const totals = computeTotals(items, addresses.bill_to.state);
   const invoiceNo = nextDocNo('invoices', 'invoice_no', yearly('INV'), 117);
   run(
     `INSERT INTO invoices (invoice_no, customer_id, so_id, invoice_date, due_date, status, subtotal, cgst, sgst, igst,
-      total, amount_paid, vehicle_no, notes, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      total, amount_paid, vehicle_no, notes, bill_to, ship_to, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
-      invoiceNo, customer.id, payload.soId ? Number(payload.soId) : null, payload.invoiceDate, payload.dueDate,
+      invoiceNo, customer.id, payload.soId || null, payload.invoiceDate, payload.dueDate,
       payload.status, totals.subtotal, totals.cgst, totals.sgst, totals.igst, totals.total,
-      Number(payload.amountPaid) || 0, payload.vehicleNo || '', payload.notes || '', payload.createdAt || nowStamp()
+      Number(payload.amountPaid) || 0, payload.vehicleNo || '', payload.notes || '',
+      JSON.stringify(addresses.bill_to), JSON.stringify(addresses.ship_to), payload.createdAt || nowStamp()
     ]
   );
   const invoiceId = row('SELECT last_insert_rowid() AS id').id;
@@ -83,7 +85,6 @@ export function createInvoice(payload) {
     if (payload.dueDate < payload.invoiceDate) throw new Error('Due date cannot be before the invoice date.');
     let dc = null;
     let items = payload.items;
-    let soId = payload.soId ? Number(payload.soId) : null;
     if (payload.dcId) {
       dc = row('SELECT * FROM delivery_challans WHERE id = ?', [Number(payload.dcId)]);
       if (!dc || !['Dispatched', 'Delivered'].includes(dc.status)) throw new Error('That delivery challan is not dispatched, or is already invoiced.');
@@ -97,45 +98,44 @@ export function createInvoice(payload) {
       // HCl and water can be billed with the goods.
       const goods = new Set(goodsOf(sent).map((s) => Number(s.productId)));
       items.push(...sent.filter((s) => !goods.has(Number(s.productId))));
-      if (dc.so_id) soId = dc.so_id;
     }
     if (!dc) {
       items = cleanDocItems(items, { charges: true });
       checkOneRate(items);
     }
-    // An extra bill for a truck that already left: only HCl and water, because its goods are on the challan.
+    // An extra bill for a truck that already left: only items such as HCl and water, because its goods are on the challan.
     const truck = payload.forDcId ? row('SELECT * FROM delivery_challans WHERE id = ?', [Number(payload.forDcId)]) : null;
     if (payload.forDcId) {
       if (!truck || !['Dispatched', 'Delivered', 'Invoiced'].includes(truck.status)) throw new Error('That truck has not been dispatched.');
       if (truck.customer_id !== Number(payload.customerId)) throw new Error('The invoice customer must match the delivery challan.');
-      if (dc || soId || goodsOf(items).length) throw new Error(`Only HCl and water can be added to ${truck.dc_no}. Bill its goods with "Convert to invoice" on the challan.`);
+      if (dc || goodsOf(items).length) throw new Error(`Only items that are not goods from the tanks, such as HCl and water, can be on an extra bill for ${truck.dc_no}. Bill its goods with "Convert to invoice" on the challan.`);
     }
-    // Goods on a challan were checked when it was made, and must always be billable.
-    if (soId && !dc) {
-      const so = row('SELECT * FROM sales_orders WHERE id = ?', [soId]);
-      if (!so || !SO_OPEN.includes(so.status)) throw new Error('That sales order has already been invoiced or cancelled.');
-      if (so.customer_id !== Number(payload.customerId)) throw new Error('The invoice customer must match the sales order.');
-      checkSoRemaining(so, goodsOf(items));
-    }
-    if (payload.quoteId) {
-      const quote = row('SELECT * FROM quotes WHERE id = ?', [Number(payload.quoteId)]);
-      if (!quote || !['Draft', 'Sent', 'Accepted'].includes(quote.status)) throw new Error('That quote has already been converted or declined.');
-      if (quote.customer_id !== Number(payload.customerId)) throw new Error(`${quote.quote_no} was made for another customer. Choose that customer, or start a new invoice.`);
-    }
+    // Two bills for one truck start with the same addresses, so they carry the same GST.
+    const goodsBill = truck && row('SELECT * FROM invoices WHERE dc_id = ?', [truck.id]);
     const issue = Boolean(payload.issue);
     // Goods on a delivery challan already left the tank when the challan was dispatched.
-    const result = insertInvoiceRow({ ...payload, items, soId, status: issue ? 'Unpaid' : 'Draft' }, { deductStock: issue && !dc });
+    // A challan from before sales orders were removed passes its order number on.
+    const result = insertInvoiceRow({ ...payload, items, soId: dc?.so_id, status: issue ? 'Unpaid' : 'Draft' }, { deductStock: issue && !dc, source: dc || goodsBill || truck });
     if (dc) {
       run('UPDATE invoices SET dc_id = ? WHERE id = ?', [dc.id, result.invoiceId]);
       run("UPDATE delivery_challans SET status = 'Invoiced' WHERE id = ?", [dc.id]);
     }
     if (truck) run('UPDATE invoices SET for_dc_id = ? WHERE id = ?', [truck.id, result.invoiceId]);
-    if (soId) refreshSoStatus(soId);
-    if (payload.quoteId) {
-      run('UPDATE invoices SET quote_id = ? WHERE id = ?', [Number(payload.quoteId), result.invoiceId]);
-      run("UPDATE quotes SET status = 'Converted', converted_to = ? WHERE id = ?", [result.invoiceNo, Number(payload.quoteId)]);
-    }
     return result;
+  });
+}
+
+/** Changes bill to and ship to of a draft, and works out its GST again. The customer, who owes the money, stays the same. */
+export function setInvoiceAddresses(id, payload) {
+  return transaction(() => {
+    const inv = row('SELECT * FROM invoices WHERE id = ?', [Number(id)]);
+    if (!inv) throw new Error('Invoice not found.');
+    if (inv.status !== 'Draft') throw new Error(`${inv.invoice_no} is issued, so its addresses can no longer be changed.`);
+    const { bill_to: billTo, ship_to: shipTo } = sentAddresses(payload);
+    const totals = computeTotals(rows('SELECT qty, rate FROM invoice_items WHERE invoice_id = ?', [inv.id]), billTo.state);
+    run('UPDATE invoices SET bill_to = ?, ship_to = ?, subtotal = ?, cgst = ?, sgst = ?, igst = ?, total = ? WHERE id = ?',
+      [JSON.stringify(billTo), JSON.stringify(shipTo), totals.subtotal, totals.cgst, totals.sgst, totals.igst, totals.total, inv.id]);
+    return { ok: true, totals };
   });
 }
 

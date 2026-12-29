@@ -1,8 +1,11 @@
 // Pieces the overview, the custom dashboards, production and inventory share.
+import { Suspense, lazy } from 'react';
+import { tankText } from '../../../shared/plant.js';
 import { useApi } from '../api.js';
-import { formatINR, formatNum, litres, today } from '../format.js';
+import { containersText, formatDate, formatINR, formatMt, formatNum, today } from '../format.js';
 import { seesCosts, useSession } from '../session.js';
 import { Badge, Modal, Progress, percentOf } from '../ui.jsx';
+import { EditEntry } from './corrections.jsx';
 
 const BATCH_TONES = { Done: 'success', 'In progress': 'primary', 'QC fail': 'danger', 'Under QC': 'warning' };
 export const BatchStatus = ({ status }) => <Badge tone={BATCH_TONES[status]}>{status}</Badge>;
@@ -13,11 +16,11 @@ export function daysOfCover({ tanks, metrics }) {
   const perDay = metrics.length ? metrics.reduce((s, m) => s + m.bitumen_consumed_mt, 0) / metrics.length : 0;
   return perDay > 0 ? Math.round(bitumenStock(tanks) / perDay) : 0;
 }
-export const dieselNote = ({ usedToday, daysLeft }) => `${litres(usedToday)} used today${daysLeft === null ? '' : ` · ≈ ${daysLeft} days left`}`;
 /** A draft started today is a batch the line is running now. */
 export const runningDraft = (drafts, line) => drafts.find((b) => b.line === line && b.created_at.slice(0, 10) === today());
 
 export const isLow = (tank) => percentOf(tank) <= tank.reorder_pct;
+export const lowText = (tank) => `${tank.name} at ${percentOf(tank)}%, ${tankText(tank, tank.current_mt)} left (reorder at ${tank.reorder_pct}%)`;
 
 /** note: a line under the bar. */
 export function TankBar({ tank, note, children }) {
@@ -30,35 +33,39 @@ export function TankBar({ tank, note, children }) {
     </div>
   );
 }
-export const TankLevels = ({ tanks }) => tanks.map((t) => <TankBar key={t.id} tank={t}>{formatNum(t.current_mt, 1)} MT · {percentOf(t)}%{isLow(t) && ' · reorder'}</TankBar>);
+export const TankLevels = ({ tanks }) => tanks.map((t) => <TankBar key={t.id} tank={t}>{tankText(t, t.current_mt)} · {percentOf(t)}%{isLow(t) && ' · reorder'}</TankBar>);
 
+const TrendChart = lazy(() => import('./TrendChart.jsx'));
+const TREND = [
+  { field: 'production_mt', name: 'Production', color: '#1d4ed8' },
+  { field: 'bitumen_consumed_mt', name: 'Bitumen consumed', color: '#d97706' }
+];
+
+/** Production that passed QC and bitumen used, per day. The table holds the same figures as the curves. */
 export function ProductionTrend({ metrics }) {
-  if (!metrics.length) return <p className="page-subtitle">No 30-day data available.</p>;
-  const [w, h, pad] = [360, 155, 16];
-  const max = Math.max(...metrics.map((m) => Math.max(m.production_mt, m.bitumen_consumed_mt)), 50);
-  const x = (i) => pad + (i / Math.max(metrics.length - 1, 1)) * (w - pad * 2);
-  const y = (value) => h - pad - (value / max) * (h - pad * 2);
-  const points = (field) => metrics.map((m, i) => `${x(i).toFixed(1)},${y(m[field]).toFixed(1)}`).join(' ');
+  if (!metrics.some((m) => TREND.some((s) => m[s.field] > 0))) return <p className="page-subtitle">No batches in the last 30 days.</p>;
   return (
-    <>
-      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Production and bitumen consumed per day" style={{ width: '100%', height: 170, background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: 6 }}>
-        <line x1={pad} y1={h - pad} x2={w - pad} y2={h - pad} stroke="#cbd5e1" strokeWidth="1" />
-        <line x1={pad} y1={pad} x2={pad} y2={h - pad} stroke="#cbd5e1" strokeWidth="1" />
-        <line x1={pad} y1={h / 2} x2={w - pad} y2={h / 2} stroke="#e2e8f0" strokeDasharray="3,3" strokeWidth="1" />
-        <polyline fill="none" stroke="#111827" strokeWidth="2.2" points={points('production_mt')} />
-        <polyline fill="none" stroke="#2563eb" strokeWidth="2" strokeDasharray="5,4" points={points('bitumen_consumed_mt')} />
-      </svg>
-      <div style={{ display: 'flex', gap: 14, fontSize: 11.5, color: '#5b6472', marginTop: 8 }}>
-        <span><strong style={{ color: '#111827' }}>—</strong> Solid = production (MT)</span>
-        <span><strong style={{ color: '#2563eb' }}>--</strong> Dashed = bitumen consumed (MT)</span>
+    <div className="trend">
+      <div className="trend-legend">
+        {TREND.map((s) => <div key={s.field}><span><i style={{ background: s.color }} />{s.name}</span><strong>{formatNum(metrics.reduce((t, m) => t + m[s.field], 0), 1)} MT</strong></div>)}
       </div>
-    </>
+      <div className="trend-plot"><Suspense fallback={null}><TrendChart metrics={metrics} series={TREND} /></Suspense></div>
+      <details>
+        <summary>Show as table</summary>
+        <div className="trend-table">
+          <table>
+            <thead><tr><th>Day</th>{TREND.map((s) => <th key={s.field} className="num">{s.name} (MT)</th>)}</tr></thead>
+            <tbody>{metrics.toReversed().map((m) => <tr key={m.metric_date}><td>{formatDate(m.metric_date)}</td>{TREND.map((s) => <td key={s.field} className="num">{formatNum(m[s.field], 2)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      </details>
+    </div>
   );
 }
 
 const Figure = ({ label, children }) => <div className="card" style={{ padding: 10 }}><div className="kpi-label">{label}</div><div style={{ fontSize: 18, fontWeight: 700 }}>{children}</div></div>;
 
-/** One batch with the lots it used; with costs for the manager. */
+/** One batch with the lots it used; with costs for those who may see them. */
 export function BatchModal({ id, onClose }) {
   const costs = seesCosts(useSession().user);
   const { data, error } = useApi(`/batches/${id}`);
@@ -70,12 +77,12 @@ export function BatchModal({ id, onClose }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
         <div>
           <strong>{batch.batch_no}</strong> · {batch.line} · {batch.grade}
-          <div className="page-subtitle">Date: {batch.created_at} · Operator: {batch.operator_name || '—'}</div>
+          <div className="page-subtitle">Date: {batch.created_at} · Operator: {batch.operator_name || '—'}{batch.reopened_by && ` · corrected by ${batch.reopened_by}`}</div>
         </div>
         <div><BatchStatus status={batch.status} /></div>
       </div>
       <div className="grid-3" style={{ marginBottom: 14 }}>
-        <Figure label="Finished Output">{formatNum(batch.finished_qty_mt, 2)} MT</Figure>
+        <Figure label="Finished Output">{formatMt(batch.finished_qty_mt)} MT</Figure>
         {costs ? (
           <>
             <Figure label="Total Raw Cost">{formatINR(batch.total_raw_cost)}</Figure>
@@ -83,6 +90,7 @@ export function BatchModal({ id, onClose }) {
           </>
         ) : <Figure label="Yield">{formatNum(batch.yield_pct, 1)}%</Figure>}
       </div>
+      {batch.containers.length > 0 && <p id="batch-containers" style={{ margin: '0 0 14px' }}><strong>Containers:</strong> {containersText(batch.containers)}</p>}
       <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>Raw Material Lot Trace{costs && ' & Cost Sheet'}</h4>
       <div className="table-wrap">
         <table>
@@ -100,6 +108,7 @@ export function BatchModal({ id, onClose }) {
           </tbody>
         </table>
       </div>
+      {batch.status === 'Under QC' && <div className="line-buttons"><EditEntry kind="production" id={batch.id} no={batch.batch_no} /></div>}
       {batch.remarks && <p style={{ marginTop: 12, fontSize: 12.5, color: '#5b6472' }}><strong>Remarks:</strong> {batch.remarks}</p>}
     </Modal>
   );

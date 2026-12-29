@@ -1,8 +1,9 @@
 // Gets a newly opened database ready, and rebuilds the demo.
 import { row } from './db.js';
 import { createSchema } from './schema.js';
-import { statValue, dayNumber, rebuildDemo } from './demo.js';
+import { statValue, dayNumber, ensureDieselTank, ensureLine3, rebuildDemo } from './demo.js';
 import { dateOffset } from '../models/common.js';
+import { fillOldAddresses } from '../models/addresses.js';
 import { ensureChargeItems } from '../models/products.js';
 import { ensureQcRequests } from '../models/qc.js';
 
@@ -17,7 +18,12 @@ export function prepareDatabase({ demo }) {
   const stale = statValue('user_changes') === 0 && statValue('seed_date') !== dayNumber(dateOffset(0));
   const empty = !isDemo() && count('tanks') === 0 && count('goods_receipts') === 0 && count('customers') === 0;
   if (demo && (empty || (isDemo() && (!complete || stale)))) rebuildDemo();
+  if (isDemo()) { // a demo from before the third line or the diesel tank; a real database gets no sample rows
+    ensureLine3();
+    ensureDieselTank();
+  }
   ensureChargeItems();
+  fillOldAddresses();
   ensureQcRequests();
 }
 

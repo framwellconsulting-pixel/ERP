@@ -1,10 +1,10 @@
 # QA guide
 
-How to check a change without testing the whole ERP again. Written after the full QA of 25 Dec 2026 (104 reports, all listed rules below come from them).
+How to check a change without testing the whole ERP again. Written after the full QA of 25 Dec 2026 and updated on 27 Dec 2026 for the new roles, the third line and the other changes the owner asked for.
 
 ## 1. How to check a change
 
-The ERP is moving to a server (`backend/`) with new screens (`frontend/`). Run these every time; together they take about a minute and a half.
+The ERP is moving to a server (`backend/`) with new screens (`frontend/`). Run these every time; together they take about two minutes.
 
 ```
 npm test             all business rules, sign-in, and what each role may see or save
@@ -19,12 +19,15 @@ Then test by hand **only the row you changed**:
 
 | You changed | Also check by hand |
 |---|---|
-| `backend/models/`: batches, receipts, QC, stock | Submit one, approve it and reject one. Compare tank level, lots and Overview before and after |
-| `backend/models/`: quotes, orders, challans, invoices, returns, credit notes | Order → challan → invoice → payment → return. Then try to do each step twice |
+| `backend/models/`: batches, containers, receipts, QC, stock | Submit one, approve it and reject one. Compare tank level, lots and Overview before and after |
+| `backend/models/corrections.js` | Take a batch and a receipt back from QC, correct them and send them again. Number, day, lots and tanks stay right |
+| `backend/models/`: challans, invoices, returns, credit notes | Challan → invoice → payment → return. Then try to do each step twice |
+| `backend/models/addresses.js`, customers | A customer in another state, and a different ship to. Check the GST and the printed invoice |
+| `LINES` in `shared/plant.js`, products, tanks | A batch on every line, to QC and into its own tank. The three line cards on Overview |
 | `backend/storage/`: saving, dates, numbers, uploads | Two people saving together; restart the server; Reset Demo DB |
-| `backend/routes/`, `controllers/`, `middleware/`, `views/`: an address, sign-in, roles | Ask for it as each role, and signed out. QC must never receive a price, Operator never a sales figure |
+| `backend/routes/`, `controllers/`, `middleware/`, `views/`: an address, sign-in, roles | Ask for it as each role, and signed out. QC and Gatekeeper must never receive a price, Operator never a sales figure |
 | One screen in `frontend/src/pages/` | That screen as every role that can open it, on a phone width, with a double-click on each saving button |
-| `frontend/src/App.jsx`, `ui.jsx` (menu, login, pop-ups) | Log in as all three roles; log out and in as someone else in the same tab |
+| `frontend/src/App.jsx`, `ui.jsx` (menu, login, pop-ups) | Log in as all six roles; log out and in as someone else in the same tab |
 | `frontend/src/styles.css` | `node frontend/tests/check.mjs C:/some/folder` saves a picture of every page. Print one invoice |
 | A new field that affects money or stock | Blank, 0, negative, 3 decimals, a very large number |
 
@@ -37,47 +40,63 @@ A full QA of everything is only needed when the storage changes (for example a m
 **Stock**
 1. Stock goes up only when QC approves. A rejection adds nothing. A pending receipt or batch holds its tank space.
 2. Raw material leaves stock when a batch is submitted; a draft changes no stock.
-3. Every tank level equals the sum of its lots. No lot or tank goes below zero, and nothing hides it by rounding up to 0.
+3. Every raw material tank level equals the sum of its lots (finished tanks have no lots). No lot or tank goes below zero, and nothing hides it by rounding up to 0.
 4. Goods leave finished stock once: on the dispatched challan, or on the invoice when there is no challan.
 5. Finished output cannot be more than the material that went in.
+   It is always containers × capacity, added up by the server; a total sent by the browser is ignored. A bad row is refused by its number, never dropped.
 6. The same material on two rows counts as one quantity. Units come from the material list (bitumen MT, water L, the rest kg).
+7. Each line fills only its own kind of tank, and makes only the grades in its product list.
+8. The server picks the tank for a goods receipt: the one with the most free space for that material.
+
+**Correcting an entry that waits for QC**
+
+- Only the Manager and the Owner, and only until QC decides. The entry becomes a draft that only they can save, submit or delete.
+- Every lot and tank gets back exactly what the batch took (`drawn_qty`). If the record is unclear or the tank has no room, the edit is refused and nothing changes.
+- After sending it again it has the same number, lot number, day and operator. If the material of a receipt was changed, the lot number gets the new material code. A receipt also keeps its costs and purchase order line.
+- Until then it counts nowhere. Overview, the QC page and the daily report of its day say that it is being corrected.
 
 **Sales**
 
-7. An order is shipped and billed only up to what is left on it.
-8. Once goods are on a challan or invoice, the order cannot be cancelled, moved to another customer or cut below that quantity. A dispatched challan can always be invoiced.
-9. A quote or order is closed only by an invoice for its own customer.
+9. A dispatched challan can always be invoiced, once.
 10. One product has one rate per document. Every rate and quantity is above 0.
-11. "To invoice" and "on order" totals count only what is still left.
+11. Bill to decides the GST: CGST and SGST inside Maharashtra, IGST for every other state. Ship to never changes the tax.
+    Both can be changed until the document is final. Editing a customer does not change saved documents.
 
-**HCl, water, trucks and diesel**
+**HCl, water, other billed items and trucks**
 
-- HCl (kg) and water (L) are billed on invoices only. They move no stock, are never added to tonnes, do not count against an order and cannot be returned; correct a wrong bill with a credit note.
-- An extra bill for a truck holds only HCl and water, and is for the customer on its challan.
+- HCl, water and the items added with "+ New item" are billed on invoices only. They move no stock, are never added to tonnes and cannot be returned; correct a wrong bill with a credit note.
+- An extra bill for a truck holds only such items, no goods, and is for the customer on its challan.
 - Every issued invoice is on exactly one line of the truck list, so its balances add up to the receivables. A truck is "Not billed" until the invoice for its goods is issued.
-- Diesel stock is received less used, and may not go below zero on any day, also after an entry with an earlier date or a deletion.
-- The daily report opens diesel where the day before closed. Credit notes used on an invoice are not money received.
+- Credit notes used on an invoice are not money received.
+
+**Diesel**
+
+- Diesel is a material like the others: order, receipt, QC, stock, and a row on a batch. It has its own tank (`diesel`).
+- It is received in litres, never weighed. The database keeps thousands of litres in the columns that hold tonnes for the rest. Read them only with `ownQty`, `loadText` or `tankText` from `shared/plant.js`: litres are never shown as MT or kg, nor added to tonnes.
+- It is fuel: its cost is in the batch, but it does not count in the weight used, the yield, the percentages, or the check that output is not more than input.
 
 **Money**
 
-12. Rates and amounts are rounded to the paisa, line by line, and the total is the sum of the printed lines. Quantities have 3 decimals (1 kg).
-13. No tolerance: an invoice is Paid only when the last paisa is received.
-14. Purchase forms suggest the supplier's rate. The landed rate (with freight and tax) is only for costing.
+12. Correcting a receipt's cost is possible until some of its lot is used; after that it is part of a batch's cost.
+13. Rates and amounts are rounded to the paisa, line by line, and the total is the sum of the printed lines. Quantities have 3 decimals (1 kg).
+14. No tolerance: an invoice is Paid only when the last paisa is received.
+15. Purchase forms suggest the supplier's rate. The landed rate (with freight and tax) is only for costing.
 
 **Saving**
 
-15. A save is complete or nothing: if the browser refuses, screen and storage both stay as they were.
-16. The database gives out document numbers while saving. The number on an open form is only a preview.
-17. "Today" is the Indian date.
+16. A save is complete or nothing: if the browser refuses, screen and storage both stay as they were.
+17. The database gives out document numbers while saving. The number on an open form is only a preview.
+18. "Today" is the Indian date.
 
 **Roles**
 
-| | Operator | QC | Manager |
+| | Pages | Prices | May also |
 |---|---|---|---|
-| Pages | Overview, New Production Batch, Purchases, Diesel | QC only | All |
-| Delete a diesel entry | No | No | Yes |
-| Costs on Overview, batch details, QC | No | No | Yes |
-| Sales figures | No | No | Yes |
+| Operator | Overview, New Production Batch, Purchases | On Purchases and the batch form. No costs on Overview and batch details, no sales figures | |
+| QC | QC | None | Approve and reject |
+| Gatekeeper | Goods receipt | None. The server fills in the rate | |
+| Accountant | Overview, Purchases, Sales | All | Correct the cost of a receipt whose lot is unused |
+| Manager, Owner | All | All | All of the above, edit entries that wait for QC, custom dashboards, daily report, reset the demo |
 
 An unknown role gets nothing. The Inventory page is built but not in the menu for now.
 
@@ -90,9 +109,11 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - **Trusting who the form says did it.** The server takes the name and role from the sign-in.
 - **Sending a document number from the form.** Leave numbering to `nextDocNo()`.
 - **Variables at the top of a page file** (open draft, chosen dashboard) stay for the next user. Put them in the address, or in `memory` from `useSession()`.
+- **Enter in a long form.** It sent half-entered batches to QC and dispatched challans. The batch, receipt, challan and invoice forms have no `type="submit"` button, so only the button sends them.
+- **Giving stock back from rounded figures.** Keep what was really drawn, and return that.
 - **Double-clicks.** Put every save through `useAction()`; it ignores the second click.
 - **Dropping a bad row silently** (`filter(qty > 0)`). Say what is wrong instead.
-- **Two screens working out the same figure separately.** Calculate it once in the model (`salesSummary`, `open_value`, `to_invoice`, `reorder_pct`).
+- **Two screens working out the same figure separately.** Calculate it once in the model (`salesSummary`, `open_value`, `readOutput`, `reorder_pct`).
 - **Sample values in a form.** They get saved as real data. Start empty.
 - **`Number(x) || 30`.** It also replaces a real 0. Test for blank instead.
 - **Something floating over a button.** Messages at the bottom right swallowed clicks on the button under them. They now let clicks through.
@@ -105,11 +126,18 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - The browser-only app keeps its data in one browser, has no real passwords, and its roles only hide pages. The server version fixes all three.
 - The server version has not been put online yet: hosting, HTTPS and backups are still to come.
 - A new server database is completely empty. Tanks, products and opening stock have to be entered before go-live.
+- There is no screen to add goods made on a line, grades or tanks. An item added on an invoice moves no stock, and cannot be edited or deleted yet. Goods, grades and tanks have to be put into the database.
+- Line 3 (Polymer Bitumen) works with placeholder figures: its target, tank size, rate and recipe. The container sizes in the sample data are made up too. The owner has to give the real ones.
+- Challans have no print view. Only invoices and the daily report print.
+- Quotes and sales orders are gone from the screens. Their old tables and data stay in the database.
+- Batches from before containers were counted show only their MT.
+- While an entry is being corrected, its material and tank space are free for others, so sending it again can be refused.
+- A batch that is being corrected cannot be deleted, only sent to QC again. A receipt can be deleted.
 - Records saved before 25 Dec 2026 keep their old UTC times (5 h 30 min early).
-- An invoice drafted earlier keeps its date when issued; an expired quote can still be accepted; a half-received purchase order cannot be closed by hand. These wait for the owner's decision.
+- An invoice drafted earlier keeps its date when issued; a half-received purchase order cannot be closed by hand. These wait for the owner's decision.
 - The daily report shows tank levels as they are now, also for an earlier day: past levels are not kept.
-- HCl and water are billed with 18% GST like everything else. The accountant has to confirm the rate and the HSN codes (28061000, 22019090) before go-live.
-- Diesel is counted in litres only, without cost.
+- HCl, water and added items are billed with 18% GST like everything else. The accountant has to confirm the rate and the HSN codes (28061000, 22019090) before go-live.
+- Diesel can only be used on a batch. The log it had before is gone from the screens; its old table stays in the database.
 - Not covered so far: browsers other than Chrome, touch dragging of dashboard cards.
 
 ## 5. Where things are
@@ -117,8 +145,9 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - `backend/routes/` the addresses and who may use them · `backend/controllers/` take the request and send the answer, no rules in here · `backend/models/` all rules, calculations and SQL · `backend/views/` which prices each role may see
 - **A new column:** put it in `backend/storage/schema.js` and add an `addColumn` line there, so existing databases get it too
 - `backend/storage/db.js` the only file that opens the database · `backend/storage/files.js` the only file that stores uploads · `backend/config.js` the settings
-- **A new address:** model function first (with a test), then a one-line controller, then the route with `manager`, `plantStaff`, `qcStaff` or `everyone` in front
-- `shared/plant.js` what server and screens both need (tax totals, lot numbers, dates)
-- `frontend/src/pages/` screens · `frontend/src/ui.jsx` shared pieces · `frontend/src/api.js` asking the server and saving
+- **A new address:** model function first (with a test), then a one-line controller, then the route with one of the groups from `backend/middleware/access.js` in front
+- `shared/plant.js` what server and screens both need (roles, lines, materials, container totals, tax totals, lot numbers, dates)
+- `backend/models/containers.js` output rows · `corrections.js` taking entries back from QC · `addresses.js` bill to and ship to
+- `frontend/src/pages/` screens · `frontend/src/session.js` which pages each role opens · `frontend/src/ui.jsx` shared pieces · `frontend/src/api.js` asking the server and saving
 - `backend/tests/` server tests · `frontend/tests/check.mjs` browser check · `frontend/tests/harness.mjs` drives Chrome, with its commands explained at the top
 - `old-app/` the browser-only app. `dist/` folders are built copies. Never edit them.

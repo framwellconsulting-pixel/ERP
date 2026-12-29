@@ -1,62 +1,67 @@
 // The pop-up windows of the sales pages. s: see Sales.jsx.
-import { COMPANY_STATE, computeTotals } from '../../../shared/plant.js';
+import { COMPANY_STATE, ITEM_UNITS, computeTotals, taxStateOf } from '../../../shared/plant.js';
 import { post, useApi } from '../api.js';
 import { amountInWords, exactQty, formatDate, formatINR, formatMoney, formatMt, num, today } from '../format.js';
 import { Field, FormModal, Modal, useForm } from '../ui.jsx';
-import { PAYMENT_MODES, STATES, Status, TERMS, hasGoods, isOpenInvoice, issuedText, useSend } from './salesParts.jsx';
+import { BillShipFields, PAYMENT_MODES, Status, TERMS, addressesOf, hasGoods, isOpenInvoice, issuedText, useSend } from './salesParts.jsx';
 
 const COMPANY = { name: 'PetroChem Specialities & Bitumens Pvt. Ltd.', address: 'Plant 1, MIDC Industrial Area, Maharashtra', gstin: '27AAACP4321Q1ZP' };
 const gap = { marginTop: 12 };
 
-/** onSaved gets the new customer's id. */
-export function CustomerWindow({ s, onSaved }) {
-  const { form, bind } = useForm({ name: '', gstin: '', state: COMPANY_STATE, city: '', termsDays: '30', phone: '' });
+/** A new customer, or the one to edit. onSaved gets the customer's id. */
+export function CustomerWindow({ s, customer, onSaved }) {
+  const { form, set, bind } = useForm(customer
+    ? { ...addressesOf(customer), termsDays: String(customer.terms_days), phone: customer.phone || '' }
+    : { billTo: { name: '', address: '', city: '', state: COMPANY_STATE, gstin: '' }, shipTo: null, termsDays: '30', phone: '' });
+  const terms = TERMS.some(([days]) => String(days) === form.termsDays) ? TERMS : [...TERMS, [form.termsDays, `Net ${form.termsDays}`]];
   const save = async () => {
-    const { customerId } = await post('/customers', { ...form, city: form.city.trim(), phone: form.phone.trim(), termsDays: Number(form.termsDays) });
+    const { customerId } = await post('/customers', { id: customer?.id, ...form.billTo, shipTo: form.shipTo, phone: form.phone.trim(), termsDays: Number(form.termsDays) });
     await onSaved(customerId);
   };
   return (
-    <FormModal id="cust-form" title="New customer" submit="Save customer" onSave={save} onClose={s.close}>
-      <Field label="Customer name"><input type="text" id="c-name" maxLength={80} {...bind('name')} /></Field>
+    <FormModal id="cust-form" title={customer ? `Edit ${customer.name}` : 'New customer'} wide submit="Save customer" onSave={save} onClose={s.close}>
+      <BillShipFields value={form} set={set} />
       <div className="form-grid-2" style={gap}>
-        <Field label="GSTIN"><input type="text" id="c-gstin" maxLength={15} placeholder="27ABCDE1234F1Z5" {...bind('gstin')} /></Field>
-        <Field label="State (place of supply)"><select id="c-state" {...bind('state')}>{STATES.map((x) => <option key={x}>{x}</option>)}</select></Field>
-        <Field label="City"><input type="text" id="c-city" {...bind('city')} /></Field>
-        <Field label="Payment terms"><select id="c-terms" {...bind('termsDays')}>{TERMS.map(([days, label]) => <option key={days} value={days}>{label}</option>)}</select></Field>
-        <Field label="Phone"><input type="text" id="c-phone" {...bind('phone')} /></Field>
+        <Field label="Payment terms"><select id="c-terms" {...bind('termsDays')}>{terms.map(([days, label]) => <option key={days} value={days}>{label}</option>)}</select></Field>
+        <Field label="Phone"><input type="text" id="c-phone" maxLength={30} {...bind('phone')} /></Field>
       </div>
+      {customer && <p className="page-subtitle" style={gap}>Challans and invoices already saved keep the addresses they have.</p>}
     </FormModal>
   );
 }
 
-export function SubscriptionWindow({ s }) {
-  const { customers, products } = s.ctx;
-  const { form, set, bind } = useForm({
-    customerId: '', productId: String(products[0]?.id ?? ''), qty: '10', rate: String(products[0]?.rate || ''), frequency: 'Monthly', startDate: s.ctx.today, endDate: '', notes: ''
-  });
+/** A new item for invoices, kept in the list for later ones. onSaved gets its id. */
+export function ItemWindow({ close, onSaved }) {
+  const { form, bind } = useForm({ name: '', unit: ITEM_UNITS[0], rate: '', hsn: '' });
   const save = async () => {
-    const { subNo } = await post('/subscriptions', { ...form, notes: form.notes.trim() });
-    s.done(`${subNo} saved.`);
+    const { itemId } = await post('/items', form);
+    await onSaved(itemId);
   };
-  const pickProduct = (e) => set({ productId: e.target.value, rate: String(products.find((p) => String(p.id) === e.target.value).rate || '') });
   return (
-    <FormModal id="sub-form" title="New subscription" submit="Save subscription" onSave={save} onClose={s.close}>
-      <div className="form-grid-2">
-        <Field label="Customer"><select id="s-cust" {...bind('customerId')}><option value="">Select customer</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-        <Field label="Product"><select id="s-prod" value={form.productId} onChange={pickProduct}>{products.map((p) => <option key={p.id} value={p.id}>{p.grade} · {p.name}</option>)}</select></Field>
-        <div className="form-group">
-          <label htmlFor="s-qty">Quantity per bill</label>
-          <div className="input-suffix"><input type="number" id="s-qty" min="0" step="0.5" {...bind('qty')} /><span>MT</span></div>
-        </div>
-        <div className="form-group">
-          <label htmlFor="s-rate">Rate</label>
-          <div className="input-suffix"><input type="number" id="s-rate" min="0" step="100" {...bind('rate')} /><span>₹ / MT</span></div>
-        </div>
-        <Field label="Bill every"><select id="s-freq" {...bind('frequency')}><option value="Weekly">Week</option><option value="Monthly">Month</option><option value="Quarterly">Quarter</option></select></Field>
-        <Field label="First bill on"><input type="date" id="s-start" {...bind('startDate')} /></Field>
-        <Field label="Ends on (optional)"><input type="date" id="s-end" {...bind('endDate')} /></Field>
-        <Field label="Notes"><input type="text" id="s-notes" maxLength={120} placeholder="Contract reference" {...bind('notes')} /></Field>
+    <FormModal id="item-form" title="New item" submit="Save item" onSave={save} onClose={close}>
+      <Field label="Item name"><input type="text" id="item-name" autoFocus maxLength={80} {...bind('name')} /></Field>
+      <div className="form-grid-3" style={gap}>
+        <Field label="Unit"><select id="item-unit" {...bind('unit')}>{ITEM_UNITS.map((u) => <option key={u}>{u}</option>)}</select></Field>
+        <Field label="Usual rate (₹)"><input type="number" id="item-rate" min="0" step="0.01" placeholder="Optional" {...bind('rate')} /></Field>
+        <Field label="HSN / SAC code"><input type="text" id="item-hsn" maxLength={8} placeholder="Optional" {...bind('hsn')} /></Field>
       </div>
+      <p className="page-subtitle" style={gap}>Saved in the item list for every later invoice. It is billed with 18% GST and does not change stock.</p>
+    </FormModal>
+  );
+}
+
+/** Bill to and ship to of a saved document. kind: 'challans' or 'invoices'. */
+export function AddressWindow({ s, kind, doc }) {
+  const { form, set } = useForm(addressesOf(doc));
+  const no = kind === 'challans' ? doc.dc_no : doc.invoice_no;
+  const save = async () => {
+    await post(`/${kind}/${doc.id}/addresses`, form);
+    s.done(`Addresses of ${no} saved.`);
+  };
+  return (
+    <FormModal id="address-form" title={`Bill to and ship to · ${no}`} wide submit="Save addresses" onSave={save} onClose={s.close}>
+      <p className="page-subtitle" style={{ marginBottom: 14 }}>The customer who owes the money stays {doc.customer_name}.</p>
+      <BillShipFields value={form} set={set} />
     </FormModal>
   );
 }
@@ -176,7 +181,8 @@ export function CreditNoteWindow({ s }) {
   const { customers, invoices } = s.ctx;
   const { form, set, bind } = useForm({ customerId: String(customers[0]?.id ?? ''), invoiceId: '', amount: '', date: s.ctx.today, reason: '' });
   const customer = customers.find((c) => String(c.id) === form.customerId);
-  const totals = computeTotals([{ qty: 1, rate: num(form.amount) }], customer?.state);
+  const invoice = invoices.find((i) => String(i.id) === form.invoiceId);
+  const totals = computeTotals([{ qty: 1, rate: num(form.amount) }], invoice ? taxStateOf(invoice) : customer?.state);
   const save = async () => {
     const { cnNo } = await post('/credit-notes', { ...form, customerId: Number(form.customerId), invoiceId: form.invoiceId ? Number(form.invoiceId) : null, amount: num(form.amount) });
     s.done(`${cnNo} created.`, 'credits');
@@ -255,6 +261,7 @@ export function InvoiceWindow({ s, id }) {
           {inv.status === 'Draft' && <button type="button" className="btn btn-primary btn-sm" id="iv-issue" disabled={busy} onClick={() => send(`/invoices/${inv.id}/issue`, {}, issuedText(inv))}>Issue invoice</button>}
           {isOpenInvoice(inv) && <button type="button" className="btn btn-primary btn-sm" id="iv-pay" onClick={() => s.open(<PaymentWindow s={s} invoice={inv} />)}>Record payment</button>}
           {inv.status !== 'Draft' && inv.returnable.some((r) => r.returnable > 0) && <button type="button" className="btn btn-outline btn-sm" id="iv-return" onClick={() => s.open(<SalesReturnWindow s={s} invoiceId={inv.id} />)}>Sales return</button>}
+          {inv.status === 'Draft' && <button type="button" className="btn btn-outline btn-sm" id="iv-address" onClick={() => s.open(<AddressWindow s={s} kind="invoices" doc={inv} />)}>Edit bill to / ship to</button>}
           <button type="button" className="btn btn-outline btn-sm" id="iv-print" onClick={() => window.print()}>Print / Save PDF</button>
         </div>
       </div>
@@ -266,8 +273,16 @@ export function InvoiceWindow({ s, id }) {
 const MetaRow = ({ label, children }) => (children ? <tr><td>{label}</td><td>{children}</td></tr> : null);
 const CostRow = ({ label, total, children }) => <div className={`cost-row ${total ? 'total' : ''}`}><span>{label}</span><span>{children}</span></div>;
 
+const Party = ({ label, block }) => (
+  <div>
+    <div className="kpi-label">{label}</div>
+    <strong>{block.name}</strong>
+    <p>{[block.address, [block.city, block.state].filter(Boolean).join(', '), `GSTIN: ${block.gstin || 'Unregistered'}`].filter(Boolean).join('\n')}</p>
+  </div>
+);
+
 function InvoiceSheet({ inv }) {
-  const intra = inv.igst === 0 && (inv.cgst > 0 || inv.customer_state === COMPANY_STATE);
+  const intra = taxStateOf(inv) === COMPANY_STATE;
   return (
     <div className="invoice-sheet print-area">
       {inv.status === 'Draft' && <div className="draft-stamp">DRAFT</div>}
@@ -292,14 +307,11 @@ function InvoiceSheet({ inv }) {
         </div>
       </div>
       <div className="inv-parties">
-        <div>
-          <div className="kpi-label">Bill to</div>
-          <strong>{inv.customer_name}</strong>
-          <p>{[inv.customer_city, inv.customer_state].filter(Boolean).join(', ')}<br />GSTIN: {inv.customer_gstin || 'Unregistered'}</p>
-        </div>
+        <Party label="Bill to" block={inv.bill_to} />
+        <Party label="Ship to" block={inv.ship_to} />
         <div>
           <div className="kpi-label">Place of supply</div>
-          <strong>{inv.customer_state}</strong>
+          <strong>{inv.bill_to.state}</strong>
           <p>{intra ? 'Intra-state supply: CGST + SGST' : 'Inter-state supply: IGST'}</p>
         </div>
       </div>

@@ -1,6 +1,7 @@
 // Credit notes.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { dateOffset, nowStamp, nextDocNo, yearly, round2, computeTotals } from './common.js';
+import { dateOffset, nowStamp, nextDocNo, yearly, round2, computeTotals, taxStateOf } from './common.js';
+import { withAddresses } from './addresses.js';
 
 export function getCreditNotes() {
   return rows(
@@ -10,8 +11,8 @@ export function getCreditNotes() {
   ).map((n) => ({ ...n, balance: round2(n.total - n.applied_amount - n.refunded_amount) }));
 }
 
-export function insertCreditNote({ customerId, invoiceId, srId, date, reason, items, customerState, createdAt }) {
-  const totals = computeTotals(items, customerState);
+export function insertCreditNote({ customerId, invoiceId, srId, date, reason, items, taxState, createdAt }) {
+  const totals = computeTotals(items, taxState);
   const cnNo = nextDocNo('credit_notes', 'cn_no', yearly('CN'), 8);
   run(`INSERT INTO credit_notes (cn_no, customer_id, invoice_id, sr_id, cn_date, reason, subtotal, cgst, sgst, igst, total, status, created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -27,13 +28,16 @@ export function saveCreditNote(payload) {
     const amount = round2(payload.amount);
     if (!(amount > 0)) throw new Error('Enter the credit amount before GST.');
     if (!String(payload.reason || '').trim()) throw new Error('Give a reason for the credit note (e.g. rate difference).');
+    let taxState = customer.state;
     if (payload.invoiceId) {
       const inv = row('SELECT * FROM invoices WHERE id = ? AND customer_id = ?', [Number(payload.invoiceId), customer.id]);
       if (!inv) throw new Error('The referenced invoice does not belong to this customer.');
+      if (inv.status === 'Draft') throw new Error(`${inv.invoice_no} is still a draft. Correct it before issuing it instead.`);
+      taxState = taxStateOf(withAddresses(inv));
     }
     return insertCreditNote({
       customerId: customer.id, invoiceId: payload.invoiceId, date: payload.date || dateOffset(0), reason: payload.reason.trim(),
-      items: [{ qty: 1, rate: amount }], customerState: customer.state
+      items: [{ qty: 1, rate: amount }], taxState
     });
   });
 }

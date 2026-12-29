@@ -2,16 +2,20 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { exec, row, run } from '../storage/db.js';
+import { ROLE_NAMES } from '../../shared/plant.js';
 
 const scrypt = promisify(crypto.scrypt);
 
-export const ROLES = ['Manager', 'Operator', 'QC'];
+export const ROLES = Object.keys(ROLE_NAMES);
 
 const DEMO_PASSWORD = 'petro123';
 const DEMO_USERS = [
   ['V. Deshmukh', 'manager@petrochem.in', 'Manager'],
   ['R. Sharma', 'operator@petrochem.in', 'Operator'],
-  ['S. Kulkarni', 'qc@petrochem.in', 'QC']
+  ['S. Kulkarni', 'qc@petrochem.in', 'QC'],
+  ['A. Pawar', 'gatekeeper@petrochem.in', 'Gatekeeper'],
+  ['N. Joshi', 'accountant@petrochem.in', 'Accountant'],
+  ['P. Mehta', 'owner@petrochem.in', 'Owner']
 ];
 
 async function hashPassword(password) {

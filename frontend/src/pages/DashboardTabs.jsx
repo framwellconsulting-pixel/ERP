@@ -9,7 +9,7 @@ const TEMPLATES = {
   blank: { label: 'Blank', desc: 'Start empty and add widgets yourself.', widgets: [] },
   sales: {
     label: 'Sales & receivables', desc: 'Invoicing, collections and top customers.',
-    widgets: [['kpi-month-sales', 1], ['kpi-receivables', 1], ['kpi-overdue', 1], ['kpi-open-orders', 1], ['chart-sales-product', 2], ['chart-aging', 2], ['table-invoices', 2], ['table-customers', 2]]
+    widgets: [['kpi-month-sales', 1], ['kpi-receivables', 1], ['kpi-overdue', 1], ['kpi-dispatched', 1], ['chart-sales-product', 2], ['chart-aging', 2], ['table-invoices', 2], ['table-customers', 2]]
   },
   purchasing: {
     label: 'Purchasing & stock', desc: 'Open POs, spend, receipts and tank levels.',

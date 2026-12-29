@@ -13,12 +13,13 @@ export const formatNum = (val, decimals = 2) => (Number(val) || 0).toLocaleStrin
 export const mtDecimals = (n) => (Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? 2 : 3);
 export const formatMt = (val) => formatNum(val, mtDecimals(Number(val) || 0));
 
-/** A quantity in its own unit: tonnes with decimals, kilograms and litres without. */
-export const formatQty = (value, unit) => `${formatNum(value, unit === 'MT' ? 2 : 0)} ${unit}`;
+/** A quantity in its own unit: tonnes with 2 decimals, kilograms without, litres with one if they need it. */
+export const formatQty = (value, unit) => (unit === 'L' ? `${(Number(value) || 0).toLocaleString('en-IN', { maximumFractionDigits: 1 })} L` : `${formatNum(value, unit === 'MT' ? 2 : 0)} ${unit}`);
 
 /** A quantity exactly as entered, for documents: 1.125 MT, 150 kg, 12.5 L. */
 export const exactQty = (value, unit) => (unit === 'MT' ? `${formatMt(value)} MT` : `${(Number(value) || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${unit}`);
-export const litres = (value) => exactQty(value, 'L');
+/** "40 × 200 kg + 5 × 1,000 kg". Breaks only at the +. Empty for a batch from before containers were counted. */
+export const containersText = (containers) => containers.map((c) => `${c.count.toLocaleString('en-IN')} × ${exactQty(c.capacityKg, 'kg')}`.replaceAll(' ', '\u00a0')).join(' + ');
 
 export function formatLakhs(val) {
   const n = Number(val) || 0;
@@ -39,7 +40,6 @@ export const nowStamp = () => new Date(Date.now() + IST_OFFSET_MS).toISOString()
 export const today = () => nowStamp().slice(0, 10);
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const lineName = (line) => (line === 'Line 1' ? 'Emulsion' : 'PMB');
 export const clockTime = (date) => date.toLocaleTimeString('en-IN', { hour12: false, timeZone: 'Asia/Kolkata' });
 
 /** Rupees in words, Indian system, for the tax invoice. */

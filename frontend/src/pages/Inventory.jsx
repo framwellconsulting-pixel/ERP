@@ -4,6 +4,7 @@
  * session.js and to GET /inventory in backend/routes/dashboards.js.
  */
 import { useNavigate, useSearchParams } from 'react-router';
+import { tankText } from '../../../shared/plant.js';
 import { useApi } from '../api.js';
 import { formatDate, formatNum, formatQty, plural } from '../format.js';
 import { Badge, Chips, EmptyRow, Kpi, Loaded, PageHeader, percentOf } from '../ui.jsx';
@@ -25,7 +26,8 @@ export default function Inventory() {
     <Loaded q={q}>
       {({ tanks, materials, lots, waitingReceipts, waitingBatches }) => {
         const finishedMt = tanks.filter((t) => t.category.startsWith('finished')).reduce((s, t) => s + t.current_mt, 0);
-        const heldMt = tanks.reduce((s, t) => s + t.under_qc_mt, 0);
+        const heldMt = tanks.filter((t) => t.category !== 'diesel').reduce((s, t) => s + t.under_qc_mt, 0);
+        const heldDiesel = materials.find((m) => m.material === 'Diesel').underQc;
         const low = tanks.filter(isLow);
         const visible = lots.filter(filter.test);
         return (
@@ -36,8 +38,8 @@ export default function Inventory() {
 
             <div className="grid-4">
               <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={`across ${tanks.filter((t) => t.category === 'bitumen').length} tanks`} />
-              <Kpi label="Finished goods in stock" value={`${formatNum(finishedMt, 1)} MT`} meta="emulsion and PMB, QC passed" />
-              <Kpi label="Waiting for QC" value={`${formatNum(heldMt, 1)} MT`} tone={heldMt > 0 ? 'text-warning' : ''} meta={`${plural(waitingReceipts, 'receipt')} · ${plural(waitingBatches, 'batch', 'batches')} · not in stock`} />
+              <Kpi label="Finished goods in stock" value={`${formatNum(finishedMt, 1)} MT`} meta="all lines, QC passed" />
+              <Kpi label="Waiting for QC" value={`${formatNum(heldMt, 1)} MT`} tone={heldMt > 0 ? 'text-warning' : ''} meta={`${heldDiesel > 0 ? `and ${formatQty(heldDiesel, 'L')} of diesel · ` : ''}${plural(waitingReceipts, 'receipt')} · ${plural(waitingBatches, 'batch', 'batches')} · not in stock`} />
               <Kpi label="Tanks at reorder level" value={low.length} tone={low.length ? 'text-danger' : ''} meta={low.map((t) => t.name).join(', ') || 'All levels normal'} />
             </div>
 
@@ -45,8 +47,8 @@ export default function Inventory() {
               <div className="card">
                 <h3 className="card-title">Tank levels</h3>
                 {tanks.map((t) => (
-                  <TankBar key={t.id} tank={t} note={t.under_qc_mt > 0 && `${formatNum(t.under_qc_mt, 2)} MT waiting for QC, not in this tank yet`}>
-                    {formatNum(t.current_mt, 1)} / {formatNum(t.capacity_mt, 0)} MT · {percentOf(t)}%{isLow(t) && ' · low'}
+                  <TankBar key={t.id} tank={t} note={t.under_qc_mt > 0 && `${tankText(t, t.under_qc_mt, 2)} waiting for QC, not in this tank yet`}>
+                    {tankText(t, t.current_mt)} of {tankText(t, t.capacity_mt, 0)} · {percentOf(t)}%{isLow(t) && ' · low'}
                   </TankBar>
                 ))}
               </div>

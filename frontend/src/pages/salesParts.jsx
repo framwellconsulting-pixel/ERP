@@ -1,19 +1,18 @@
 // Pieces the sales lists, windows and forms share.
 import { useNavigate } from 'react-router';
+import { GST_STATE_CODES } from '../../../shared/plant.js';
 import { post, useAction } from '../api.js';
-import { formatINR, formatMt } from '../format.js';
-import { Badge, Chips, EmptyRow } from '../ui.jsx';
+import { formatMt } from '../format.js';
+import { Badge, Chips, EmptyRow, Field } from '../ui.jsx';
 
-export const STATES = ['Maharashtra', 'Gujarat', 'Madhya Pradesh', 'Karnataka', 'Goa', 'Telangana', 'Rajasthan', 'Chhattisgarh', 'Andhra Pradesh', 'Delhi'];
 export const TERMS = [[0, 'Due on receipt'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']];
 export const PAYMENT_MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'];
 
 const TONES = {
   document: {
-    Sent: 'primary', Accepted: 'success', Expired: 'warning', Converted: 'success', Dispatched: 'primary', Delivered: 'warning', Invoiced: 'success',
+    Dispatched: 'primary', Delivered: 'warning', Invoiced: 'success',
     Open: 'primary', Active: 'success', Paused: 'warning'
   },
-  order: { Confirmed: 'primary', 'Partially invoiced': 'warning', Invoiced: 'success' },
   invoice: { 'Not billed': 'warning', Unpaid: 'primary', 'Partially paid': 'warning', Paid: 'success', Overdue: 'danger' }
 };
 export const Status = ({ kind = 'document', status }) => <Badge tone={TONES[kind][status]}>{status}</Badge>;
@@ -27,7 +26,7 @@ export const sum = (list, value) => list.reduce((s, x) => s + value(x), 0);
 export const qtyOf = (docs) => sum(docs, (d) => sum(d.items, (it) => it.qty));
 export const monthStart = (today) => `${today.slice(0, 8)}01`;
 
-export const Items = ({ items, rates }) => items.map((it) => <div key={it.id}>{it.grade} · {formatMt(it.qty)} MT{rates && ` @ ${formatINR(it.rate)}`}</div>);
+export const Items = ({ items }) => items.map((it) => <div key={it.id}>{it.grade} · {formatMt(it.qty)} MT</div>);
 
 export const RowButton = ({ tone = 'outline', ...props }) => <button type="button" className={`btn btn-${tone} btn-sm`} {...props} />;
 
@@ -59,4 +58,44 @@ export function useSend(done) {
     done(typeof message === 'function' ? message(result) : message);
   });
   return [busy, send];
+}
+
+// ---------- Bill to and ship to ----------
+
+const sameBlock = (a, b) => Object.keys(a).every((field) => a[field] === b[field]);
+export const shipsElsewhere = (doc) => !sameBlock(doc.bill_to, doc.ship_to);
+/** What the form holds for a customer, challan or invoice. shipTo null: the same as bill to, also when that changes. */
+export const addressesOf = (doc) => ({ billTo: doc.bill_to, shipTo: shipsElsewhere(doc) ? doc.ship_to : null });
+
+function AddressFields({ id, value, onChange }) {
+  const bind = (field) => ({ value: value[field], onChange: (e) => onChange({ ...value, [field]: e.target.value }) });
+  return (
+    <>
+      <Field label="Name"><input type="text" id={`${id}-name`} maxLength={120} {...bind('name')} /></Field>
+      <Field label="Address"><textarea id={`${id}-address`} rows={3} maxLength={300} placeholder="Building, street, area, PIN code" {...bind('address')} /></Field>
+      <div className="form-grid-2">
+        <Field label="City"><input type="text" id={`${id}-city`} maxLength={60} {...bind('city')} /></Field>
+        <Field label="State"><select id={`${id}-state`} {...bind('state')}>{Object.keys(GST_STATE_CODES).map((x) => <option key={x}>{x}</option>)}</select></Field>
+      </div>
+      <Field label="GSTIN"><input type="text" id={`${id}-gstin`} maxLength={15} placeholder="Empty if unregistered" {...bind('gstin')} /></Field>
+    </>
+  );
+}
+
+/** Both blocks side by side. value: { billTo, shipTo }, see addressesOf. set gets what changed. */
+export function BillShipFields({ value: { billTo, shipTo }, set }) {
+  return (
+    <div className="form-grid-2 address-blocks">
+      <div>
+        <h3 className="section-title">Bill to</h3>
+        <AddressFields id="bill" value={billTo} onChange={(next) => set({ billTo: next })} />
+        <p className="field-hint">The state here decides the GST.</p>
+      </div>
+      <div>
+        <h3 className="section-title">Ship to</h3>
+        <label className="check-row"><input type="checkbox" id="ship-same" checked={!shipTo} onChange={(e) => set({ shipTo: e.target.checked ? null : { ...billTo } })} /> Ship to is the same as bill to</label>
+        {shipTo && <AddressFields id="ship" value={shipTo} onChange={(next) => set({ shipTo: next })} />}
+      </div>
+    </div>
+  );
 }

@@ -18,12 +18,14 @@ export function getPurchaseOrders() {
   });
 }
 
-export function getOpenPoItems() {
+// keepId: also this line, open or not: a receipt being corrected stays on its line.
+export function getOpenPoItems(keepId = null) {
   return rows(
     `SELECT i.*, p.po_no, p.supplier_id, p.expected_date, s.name AS supplier_name, ${UNDER_QC_SQL}
        FROM po_items i JOIN purchase_orders p ON p.id = i.po_id LEFT JOIN suppliers s ON s.id = p.supplier_id
-      WHERE p.status IN ('Open', 'Partially received') AND i.received_qty < i.qty * 0.98
-      ORDER BY p.expected_date ASC, i.id ASC`
+      WHERE (p.status IN ('Open', 'Partially received') AND i.received_qty < i.qty * 0.98) OR i.id = ?
+      ORDER BY p.expected_date ASC, i.id ASC`,
+    [keepId]
   );
 }
 
@@ -75,10 +77,10 @@ export function cancelPurchaseOrder(id) {
     if (po.status !== 'Open') throw new Error('Only open purchase orders with nothing received can be cancelled.');
     const underQc = row(
       `SELECT COUNT(*) AS c FROM goods_receipts g JOIN po_items i ON i.id = g.po_item_id
-        WHERE i.po_id = ? AND g.status = 'Confirmed' AND g.qc_result = ?`,
+        WHERE i.po_id = ? AND ((g.status = 'Confirmed' AND g.qc_result = ?) OR (g.status = 'Draft' AND g.reopened_by IS NOT NULL))`,
       [po.id, QC_TAG]
     ).c;
-    if (underQc) throw new Error(`${po.po_no} has ${underQc} receipt${underQc > 1 ? 's' : ''} under QC. Wait for QC to approve or reject before cancelling.`);
+    if (underQc) throw new Error(`${po.po_no} has ${underQc} receipt${underQc > 1 ? 's' : ''} under QC or being corrected. Wait for QC to approve or reject before cancelling.`);
     run("UPDATE purchase_orders SET status = 'Cancelled' WHERE id = ?", [po.id]);
     return { ok: true };
   });

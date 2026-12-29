@@ -1,7 +1,8 @@
 // Quality control: receipts and batches wait here until QC approves or rejects them.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { QC_TAG, round2, nowStamp, nextDocNo, yearly } from './common.js';
+import { MANAGERS, QC_TAG, materialInfo, nowStamp, nextDocNo, ownQty, tankText, yearly } from './common.js';
 import { refreshPoStatus } from './purchaseOrders.js';
+import { withContainers } from './containers.js';
 
 export function insertQcRequest(kind, refId, requestedBy, requestedAt, stockPosted = false) {
   const qcNo = nextDocNo('qc_requests', 'qc_no', yearly('QC'), 0, 5);
@@ -35,24 +36,20 @@ export function ensureQcRequests() {
 
 export function getQcRequests() {
   const purchase = rows(
-    `SELECT q.*, g.grn_no, g.lot_no, g.material, g.net_mt, g.challan_no, g.vehicle_no, g.challan_qty_mt, g.grade_viscosity,
-            g.temp_c, g.test_cert_name, g.landed_cost_per_unit, g.remarks AS source_remarks, g.tank_id, g.qc_result,
-            s.name AS supplier_name, t.name AS tank_name, p.po_no
+    `SELECT q.*, g.grn_no, g.lot_no, g.material, g.net_mt, g.challan_no, g.vehicle_no, g.challan_qty_mt,
+            g.landed_cost_per_unit, g.remarks AS source_remarks, g.qc_result, g.reopened_by, s.name AS supplier_name, p.po_no
        FROM qc_requests q JOIN goods_receipts g ON g.id = q.ref_id
-       LEFT JOIN suppliers s ON s.id = g.supplier_id LEFT JOIN tanks t ON t.id = g.tank_id
+       LEFT JOIN suppliers s ON s.id = g.supplier_id
        LEFT JOIN po_items pi ON pi.id = g.po_item_id LEFT JOIN purchase_orders p ON p.id = pi.po_id
       WHERE q.kind = 'purchase' ORDER BY q.id DESC`
-  ).map((r) => {
-    const isBitumen = r.material === 'Bitumen';
-    return { ...r, qty: isBitumen ? r.net_mt : round2(r.net_mt * 1000), unit: isBitumen ? 'MT' : 'kg' };
-  });
+  ).map((r) => ({ ...r, qty: ownQty(r.material, r.net_mt), unit: materialInfo(r.material).unit }));
   const production = rows(
     `SELECT q.*, b.batch_no, b.line, b.grade, b.finished_qty_mt, b.bitumen_qty_mt, b.yield_pct, b.cost_per_mt,
             b.total_raw_cost, b.operator_name, b.remarks AS source_remarks, b.soap_ph, b.bitumen_temp_c,
-            b.blending_temp_c, b.mixing_time_min, b.start_time, b.end_time, b.output_tank_id, t.name AS tank_name
+            b.blending_temp_c, b.mixing_time_min, b.start_time, b.end_time, b.output_tank_id, b.reopened_by, t.name AS tank_name
        FROM qc_requests q JOIN production_batches b ON b.id = q.ref_id LEFT JOIN tanks t ON t.id = b.output_tank_id
       WHERE q.kind = 'production' ORDER BY q.id DESC`
-  );
+  ).map((r) => withContainers(r, r.ref_id));
   return { purchase, production };
 }
 
@@ -70,7 +67,7 @@ export function qcPendingCounts() {
 export function decideQc(payload) {
   return transaction(() => {
     const req = row('SELECT * FROM qc_requests WHERE id = ?', [Number(payload.requestId)]);
-    if (!req) throw new Error('QC request not found.');
+    if (!req) throw new Error('This entry was taken back to correct it, so there is nothing to decide. Open the QC page again.');
     if (req.status !== 'Pending') throw new Error(`${req.qc_no} has already been ${req.status.toLowerCase()}.`);
     const decision = payload.decision;
     if (!['Approved', 'Rejected'].includes(decision)) throw new Error('Choose approve or reject.');
@@ -78,7 +75,7 @@ export function decideQc(payload) {
     if (!remarks) throw new Error('Enter QC remarks. The item stays under QC until remarks and a QC file are added.');
     const fileName = String(payload.fileName || '').trim();
     if (!fileName) throw new Error('Attach the QC report file. The item stays under QC until remarks and a QC file are added.');
-    if (!['QC', 'Manager'].includes(payload.role)) throw new Error('Only QC staff or a manager can approve or reject.');
+    if (!['QC', ...MANAGERS].includes(payload.role)) throw new Error('Only QC staff or a manager can approve or reject.');
     const approved = decision === 'Approved';
 
     if (req.kind === 'purchase') {
@@ -92,7 +89,7 @@ export function decideQc(payload) {
         if (!tank) throw new Error('The receiving tank for this goods receipt no longer exists.');
         const free = tank.capacity_mt - tank.current_mt;
         if (free + 1e-9 < grn.net_mt) {
-          throw new Error(`${tank.name} has only ${free.toFixed(1)} MT free for ${grn.net_mt.toFixed(2)} MT. Make room before approving.`);
+          throw new Error(`${tank.name} has only ${tankText(tank, free)} free for ${tankText(tank, grn.net_mt, 2)}. Make room before approving.`);
         }
         run('UPDATE tanks SET current_mt = current_mt + ? WHERE id = ?', [grn.net_mt, tank.id]);
         if (grn.po_item_id) {
@@ -102,8 +99,7 @@ export function decideQc(payload) {
           );
           // Also record over-deliveries on a PO that an earlier receipt already closed; skip cancelled POs.
           if (poItem && poItem.po_status !== 'Cancelled') {
-            const qty = grn.material === 'Bitumen' ? grn.net_mt : grn.net_mt * 1000;
-            run('UPDATE po_items SET received_qty = received_qty + ? WHERE id = ?', [qty, poItem.id]);
+            run('UPDATE po_items SET received_qty = received_qty + ? WHERE id = ?', [ownQty(grn.material, grn.net_mt), poItem.id]);
             refreshPoStatus(poItem.po_id);
           }
         }
@@ -114,12 +110,11 @@ export function decideQc(payload) {
         run('UPDATE raw_material_lots SET qc_status = ? WHERE lot_no = ?', [result, grn.lot_no]);
       } else {
         // Old "Hold" receipts may have no lot yet: create it so approved stock is traceable and usable.
-        const isBitumen = grn.material === 'Bitumen';
-        const qty = isBitumen ? grn.net_mt : grn.net_mt * 1000;
+        const qty = ownQty(grn.material, grn.net_mt);
         run(
           `INSERT INTO raw_material_lots (lot_no, material, supplier_id, tank_id, received_qty, remaining_qty, unit,
             landed_rate, received_at, qc_status) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-          [grn.lot_no, grn.material, grn.supplier_id, grn.tank_id, qty, qty, isBitumen ? 'MT' : 'kg',
+          [grn.lot_no, grn.material, grn.supplier_id, grn.tank_id, qty, qty, materialInfo(grn.material).unit,
             grn.landed_cost_per_unit, grn.created_at, result]
         );
       }

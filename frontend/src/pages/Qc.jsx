@@ -5,9 +5,11 @@
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { post, useAction, useApi } from '../api.js';
-import { formatDate, formatINR, formatMt, formatNum, formatQty, lineName, today } from '../format.js';
+import { isInLitres, lineInfo, lineName, loadText } from '../../../shared/plant.js';
+import { containersText, formatDate, formatINR, formatMt, formatNum, formatQty, mtDecimals, today } from '../format.js';
 import { seesCosts, useSession } from '../session.js';
 import { Badge, Chips, DetailGrid, EmptyRow, Kpi, Loaded, Modal, PageHeader, SubTabs, toast } from '../ui.jsx';
+import { BeingCorrected, EditEntry } from './corrections.jsx';
 
 const FILTERS = [['pending', 'Under QC'], ['Approved', 'Approved'], ['Rejected', 'Rejected'], ['all', 'All']];
 const MAX_FILE_MB = 15; // the server checks it again, with the file type
@@ -43,21 +45,24 @@ export default function Qc() {
         const pending = list.filter((r) => r.status === 'Pending').sort((a, b) => (a.requested_at < b.requested_at ? -1 : 1));
         const oldest = pending[0];
         const decidedToday = (status) => list.filter((r) => r.status === status && r.decided_at?.slice(0, 10) === today()).length;
-        const heldMt = pending.reduce((s, r) => s + (isPurchase ? r.net_mt : r.finished_qty_mt), 0);
+        const heldMt = pending.filter((r) => !isPurchase || !isInLitres(r.material)).reduce((s, r) => s + (isPurchase ? r.net_mt : r.finished_qty_mt), 0);
+        const heldLitres = isPurchase ? pending.filter((r) => isInLitres(r.material)).reduce((s, r) => s + r.qty, 0) : 0;
         const visible = filter === 'pending' ? pending : list.filter((r) => filter === 'all' || r.status === filter);
         return (
           <>
-            <PageHeader title="QC Dashboard" subtitle="Approve or reject incoming material and production batches. Approved items are moved to their tank and added to stock. Rejected items never reach the tank or the stock." />
+            <PageHeader title="QC Dashboard" subtitle="Approve or reject incoming material and production batches. Approved items are added to stock; rejected items are not." />
             <SubTabs
               active={tab} onSelect={(id) => navigate(`/qc/${id}`)}
               tabs={[{ id: 'purchase', label: 'Purchases', count: data.counts.purchase }, { id: 'production', label: 'Production batches', count: data.counts.production }]}
             />
             <div className="grid-4">
-              <Kpi label="Awaiting QC" value={pending.length} tone={pending.length ? 'text-warning' : ''} meta={`${formatNum(heldMt, 2)} MT ${isPurchase ? 'received' : 'produced'}, not yet in stock`} />
+              <Kpi label="Awaiting QC" value={pending.length} tone={pending.length ? 'text-warning' : ''} meta={`${formatNum(heldMt, 2)} MT${heldLitres ? ` and ${formatQty(heldLitres, 'L')} of diesel` : ''} ${isPurchase ? 'received' : 'produced'}, not yet in stock`} />
               <Kpi label="Oldest waiting" value={oldest ? ageText(oldest.requested_at) : '—'} meta={oldest ? oldest.grn_no || oldest.batch_no : 'Queue is clear'} />
               <Kpi label="Approved today" value={decidedToday('Approved')} meta="added to inventory" />
               <Kpi label="Rejected today" value={decidedToday('Rejected')} tone={decidedToday('Rejected') ? 'text-danger' : ''} meta="kept out of stock" />
             </div>
+
+            <BeingCorrected kind={tab} list={data.correcting[tab]} />
 
             <div className="card">
               <div className="list-toolbar"><Chips label="Filter QC requests" options={FILTERS} active={filter} onSelect={(id) => navigate(`/qc/${tab}?filter=${id}`)} /></div>
@@ -65,7 +70,7 @@ export default function Qc() {
                 <table className="qc-table">
                   <thead>
                     {isPurchase
-                      ? <tr><th>QC no.</th><th>Receipt · lot</th><th>Material</th><th className="num">Qty</th><th>Supplier</th><th>Tank</th><th>Sent to QC</th><th>Status</th><th /></tr>
+                      ? <tr><th>QC no.</th><th>Receipt · lot</th><th>Material</th><th className="num">Qty</th><th>Supplier</th><th>Sent to QC</th><th>Status</th><th /></tr>
                       : <tr><th>QC no.</th><th>Batch</th><th>Line · grade</th><th className="num">Output</th><th className="num">Yield</th><th>Output tank</th><th>Sent to QC</th><th>Status</th><th /></tr>}
                   </thead>
                   <tbody>
@@ -83,17 +88,17 @@ export default function Qc() {
                           <>
                             <td>{r.batch_no}</td>
                             <td>{lineName(r.line)} · {r.grade}</td>
-                            <td className="num">{formatNum(r.finished_qty_mt, 2)} MT</td>
+                            <td className="num">{formatMt(r.finished_qty_mt)} MT<div className="page-subtitle containers-line">{containersText(r.containers)}</div></td>
                             <td className="num">{formatNum(r.yield_pct, 1)}%</td>
+                            <td>{r.tank_name || '—'}</td>
                           </>
                         )}
-                        <td>{r.tank_name || '—'}</td>
                         <td>{stampText(r.requested_at)}<div className="page-subtitle">{r.status === 'Pending' ? `waiting ${ageText(r.requested_at)}` : r.decided_by}</div></td>
                         <td><QcStatus status={r.status} /></td>
                         <td className="row-actions"><button type="button" className={`btn ${r.status === 'Pending' ? 'btn-primary' : 'btn-outline'} btn-sm`} data-qc-open={r.id} onClick={() => setReviewing(r)}>{r.status === 'Pending' ? 'Review' : 'View'}</button></td>
                       </tr>
                     ))}
-                    {!visible.length && <EmptyRow span={9}>{filter === 'pending' ? `Nothing waiting. New ${isPurchase ? 'goods receipts' : 'production batches'} appear here when they are submitted.` : 'No QC requests match this filter.'}</EmptyRow>}
+                    {!visible.length && <EmptyRow span={isPurchase ? 8 : 9}>{filter === 'pending' ? `Nothing waiting. New ${isPurchase ? 'goods receipts' : 'production batches'} appear here when they are submitted.` : 'No QC requests match this filter.'}</EmptyRow>}
                   </tbody>
                 </table>
               </div>
@@ -115,15 +120,15 @@ export default function Qc() {
 
 // What approving does to the stock.
 function effectText(r, isPurchase) {
-  if (isPurchase) return `+${qtyText(r)} ${r.material} into ${r.tank_name || 'the receiving tank'}`;
+  if (isPurchase) return `+${qtyText(r)} ${r.material} added to stock`;
   if (r.stock_posted) return `no stock change (this batch was recorded before QC approval was required, so its output is already in ${r.tank_name || 'the output tank'})`;
-  return `+${formatNum(r.finished_qty_mt, 2)} MT ${r.grade} into ${r.tank_name || 'the output tank'}`;
+  return `+${formatMt(r.finished_qty_mt)} MT ${r.grade} into ${r.tank_name || 'the output tank'}`;
 }
 
 function rejectText(r, isPurchase) {
-  if (isPurchase) return `nothing is added to stock and the material is not unloaded into ${r.tank_name || 'the storage tank'}`;
+  if (isPurchase) return 'nothing is added to stock';
   const tank = r.tank_name || 'the output tank';
-  return `${r.stock_posted ? `${formatNum(r.finished_qty_mt, 2)} MT is taken back out of ${tank}` : `nothing is added to stock and the batch is not moved to ${tank}`}; raw material already used stays deducted`;
+  return `${r.stock_posted ? `${formatMt(r.finished_qty_mt)} MT is taken back out of ${tank}` : `nothing is added to stock and the batch is not moved to ${tank}`}; raw material already used stays deducted`;
 }
 
 function Review({ r, isPurchase, onClose, onDecided }) {
@@ -132,7 +137,7 @@ function Review({ r, isPurchase, onClose, onDecided }) {
       <div className="qc-review-head">
         <div>
           <strong>{isPurchase ? `${r.material} · ${r.grn_no}` : `${r.grade} · ${r.batch_no}`}</strong>
-          <div className="page-subtitle">{isPurchase ? 'Incoming material' : 'Production batch'} · sent to QC {stampText(r.requested_at)}</div>
+          <div className="page-subtitle">{isPurchase ? 'Incoming material' : 'Production batch'} · sent to QC {stampText(r.requested_at)}{r.reopened_by && ` · corrected by ${r.reopened_by}`}</div>
         </div>
         <QcStatus status={r.status} />
       </div>
@@ -151,7 +156,7 @@ function Review({ r, isPurchase, onClose, onDecided }) {
 }
 
 function ReceiptDetails({ r }) {
-  // QC checks quality and quantity; prices are for the manager, and the server does not send them to QC.
+  // QC checks quality and quantity; prices are not for QC, and the server does not send them to QC.
   const costs = seesCosts(useSession().user);
   return (
     <DetailGrid items={[
@@ -159,15 +164,11 @@ function ReceiptDetails({ r }) {
       ['Lot no.', <code>{r.lot_no}</code>],
       ['Material', r.material],
       ['Net received', qtyText(r)],
-      ['Qty as per challan', `${formatMt(r.challan_qty_mt)} MT`],
+      ['Qty as per challan', loadText(r.material, r.challan_qty_mt, mtDecimals(r.challan_qty_mt))],
       ['Supplier', r.supplier_name || '—'],
       ['Challan no.', r.challan_no || '—'],
       ['Vehicle', r.vehicle_no || '—'],
       ['Purchase order', r.po_no || 'Spot purchase'],
-      ['Grade / viscosity', r.grade_viscosity || '—'],
-      ['Temperature', r.temp_c === null ? 'Not recorded' : `${formatNum(r.temp_c, 0)} °C`],
-      ['Supplier certificate', r.test_cert_name || 'None attached'],
-      ['Storage tank', r.tank_name || '—'],
       ['Landed cost', costs ? `${formatINR(r.landed_cost_per_unit)} / ${r.unit}` : null],
       ['Received', `${stampText(r.requested_at)} · ${r.requested_by || '—'}`],
       ['Stores remarks', r.source_remarks || '—']
@@ -184,14 +185,15 @@ function BatchDetails({ r }) {
       <DetailGrid items={[
         ['Batch', <strong>{r.batch_no}</strong>],
         ['Line · grade', `${lineName(r.line)} · ${r.grade}`],
-        ['Finished qty', `${formatNum(r.finished_qty_mt, 2)} MT`],
+        ['Finished qty', `${formatMt(r.finished_qty_mt)} MT`],
+        ['Containers', containersText(r.containers) || null],
         ['Bitumen used', `${formatNum(r.bitumen_qty_mt, 2)} MT`],
         ['Yield', `${formatNum(r.yield_pct, 1)}%`],
         ['Cost per MT', costs ? formatINR(r.cost_per_mt) : null],
         ['Output tank', r.tank_name || '—'],
         ['Run time', [r.start_time, r.end_time].filter(Boolean).join(' – ') || '—'],
         ['Bitumen temp', `${formatNum(r.bitumen_temp_c, 0)} °C`],
-        ...(r.line === 'Line 1'
+        ...(lineInfo(r.line)?.soap
           ? [['Soap solution pH', formatNum(r.soap_ph, 1)]]
           : [['Blending temp', `${formatNum(r.blending_temp_c, 0)} °C`], ['Mixing time', `${formatNum(r.mixing_time_min, 0)} min`]]),
         ['Submitted', `${stampText(r.requested_at)} · ${r.requested_by || '—'}`],
@@ -243,10 +245,12 @@ function Decision({ r, onClose }) {
 
 function hintFor(r, isPurchase) {
   if (isPurchase) {
+    if (isInLitres(r.material)) return 'e.g. Density 0.832 at 15 °C, clear, no water found';
     return r.material === 'Bitumen' ? 'e.g. Penetration 62 dmm, softening point 49 °C: within VG-30 spec'
       : `e.g. Appearance, pH and assay checked against the supplier COA: ${r.material} within spec`;
   }
-  return r.line === 'Line 1' ? 'e.g. Residue 62%, viscosity 28 s, sieve 0.03%: within IS 8887 limits' : 'e.g. Softening point 62 °C, elastic recovery 78%: within IS 15462 limits';
+  if (lineInfo(r.line)?.soap) return 'e.g. Residue 62%, viscosity 28 s, sieve 0.03%: within IS 8887 limits';
+  return r.line === 'Line 2' ? 'e.g. Softening point 62 °C, elastic recovery 78%: within IS 15462 limits' : 'e.g. Softening point 52 °C, elastic recovery 50%: within limits';
 }
 
 function DecisionForm({ r, isPurchase, onClose, onDecided }) {
@@ -278,7 +282,7 @@ function DecisionForm({ r, isPurchase, onClose, onDecided }) {
       await post(`/qc/${r.id}/decision`, form);
       toast(decision === 'Approved'
         ? `${r.qc_no} approved. ${alreadyInStock ? 'Stock unchanged.' : `${effectText(r, isPurchase)} added to inventory.`}`
-        : `${r.qc_no} rejected. ${alreadyInStock ? `${formatNum(r.finished_qty_mt, 2)} MT taken out of stock.` : 'Nothing was added to stock.'}`, 'success');
+        : `${r.qc_no} rejected. ${alreadyInStock ? `${formatMt(r.finished_qty_mt)} MT taken out of stock.` : 'Nothing was added to stock.'}`, 'success');
       onDecided();
     });
   };
@@ -297,6 +301,7 @@ function DecisionForm({ r, isPurchase, onClose, onDecided }) {
       </div>
       {error && <div id="qc-error" className="form-error" role="alert">{error}</div>}
       <div className="modal-actions">
+        {!alreadyInStock && <EditEntry kind={isPurchase ? 'purchase' : 'production'} id={r.ref_id} no={r.grn_no || r.batch_no} />}
         <button type="button" className="btn btn-outline" id="qc-close" disabled={busy} onClick={onClose}>Cancel</button>
         <button type="button" className="btn btn-danger" data-qc-decision="Rejected" disabled={busy} onClick={() => decide('Rejected')}>Reject</button>
         <button type="button" className="btn btn-primary" data-qc-decision="Approved" disabled={busy} onClick={() => decide('Approved')}>{alreadyInStock ? 'Approve' : 'Approve & add to stock'}</button>

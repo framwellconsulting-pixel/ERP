@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { ROLE_NAMES } from '../../../shared/plant.js';
 import { post, useAction } from '../api.js';
 
-const DEMO = ['Operator', 'Manager', 'QC'].map((role) => [role, `${role.toLowerCase()}@petrochem.in`]);
+const DEMO = Object.entries(ROLE_NAMES).map(([role, name]) => [role, name, `${role.toLowerCase()}@petrochem.in`]);
 
 export default function Login({ demo, onSignIn }) {
   const [email, setEmail] = useState('');
@@ -43,9 +44,9 @@ export default function Login({ demo, onSignIn }) {
           <div className="demo-accounts">
             <p className="demo-title">Quick-fill Sample Accounts (each role sees its own pages)</p>
             <div className="demo-pills">
-              {DEMO.map(([role, address]) => (
+              {DEMO.map(([role, name, address]) => (
                 <button key={role} type="button" className="btn-chip" data-demo-role={role} onClick={() => { setEmail(address); setPassword('petro123'); }}>
-                  {role} Demo <span>({address})</span>
+                  {name} <span>({address})</span>
                 </button>
               ))}
             </div>

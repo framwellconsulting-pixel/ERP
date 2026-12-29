@@ -6,7 +6,7 @@ import path from 'node:path';
 import { openDatabase, useDatabase, rows, run, exec } from '../../storage/db.js';
 import * as prepare from '../../storage/prepare.js';
 
-// Every function of every model under one name, the way the tests call them: DB.saveQuote(…).
+// Every function of every model under one name, the way the tests call them: DB.saveChallan(…).
 const models = path.join(import.meta.dirname, '../../models');
 const rules = Object.assign({}, prepare, ...await Promise.all(fs.readdirSync(models).map((f) => import(`../../models/${f}`))));
 

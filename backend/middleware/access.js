@@ -1,5 +1,6 @@
 // Who may use an address. Every route except signing in starts with one of these.
 import express from 'express';
+import { COST_ROLES, MANAGERS, PURCHASE_ROLES, ROLE_NAMES } from '../../shared/plant.js';
 import { userOf } from './session.js';
 
 export const readJson = express.json({ limit: '1mb' });
@@ -22,7 +23,13 @@ function cleanBody(req, res, next) {
 
 const only = (...roles) => [allow(...roles), readJson, cleanBody];
 
-export const everyone = only('Manager', 'Operator', 'QC');
-export const plantStaff = only('Manager', 'Operator');
-export const qcStaff = only('Manager', 'QC');
-export const manager = only('Manager');
+export const everyone = only(...Object.keys(ROLE_NAMES));
+export const manager = only(...MANAGERS); // and the Owner
+export const accounts = only(...COST_ROLES);
+export const plantStaff = only('Operator', ...MANAGERS);
+export const overviewStaff = only('Operator', ...COST_ROLES);
+export const purchaseStaff = only(...PURCHASE_ROLES);
+export const receivingStaff = only('Gatekeeper', ...PURCHASE_ROLES);
+export const qcRoles = ['QC', ...MANAGERS];
+export const qcStaff = only(...qcRoles);
+export const batchReaders = only('Operator', 'QC', ...COST_ROLES); // everyone who sees batches in a list

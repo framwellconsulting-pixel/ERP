@@ -2,17 +2,18 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { post, useAction, useApi } from '../api.js';
-import { clockTime, formatINR, formatLakhs, formatNum, lineName, litres, plural } from '../format.js';
-import { canOpen, seesCosts, useSession } from '../session.js';
-import { Kpi, Loaded, PageHeader, percentOf, toast } from '../ui.jsx';
+import { LINES, lineName } from '../../../shared/plant.js';
+import { clockTime, formatINR, formatLakhs, formatMt, formatNum, plural } from '../format.js';
+import { canOpen, isManager, seesCosts, useSession } from '../session.js';
+import { Kpi, Loaded, PageHeader, toast } from '../ui.jsx';
 import CustomDashboard from './CustomDashboard.jsx';
 import DashboardTabs from './DashboardTabs.jsx';
-import { BatchModal, BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, dieselNote, isLow, runningDraft, sumOutput } from './plantParts.jsx';
+import { BatchModal, BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, isLow, lowText, runningDraft, sumOutput } from './plantParts.jsx';
 
 export default function Overview() {
   const { user } = useSession();
-  // Custom dashboards are shared and can hold sales and cost widgets, so roles without sales get the overview only.
-  return canOpen(user, 'sales') ? <ManagerOverview /> : <PlantOverview />;
+  // Custom dashboards are shared and can hold sales and cost widgets, so only the Manager and the Owner have them.
+  return isManager(user) ? <ManagerOverview /> : <PlantOverview />;
 }
 
 // Opens the dashboard in the address, else the one last looked at, else the one that opens first.
@@ -65,10 +66,9 @@ function PlantOverview({ dashboards }) {
         const { tanks, filteredBatches, metrics, sales } = data;
         const days = RANGES.find(([id]) => id === range)[2];
         const period = range === 'today' ? 'today' : `last ${days} days`;
-        const target = { 'Line 1': (data.stats.line1_target_mt || 40) * days, 'Line 2': (data.stats.line2_target_mt || 25) * days };
+        const targetOf = (l) => (data.stats[l.targetKey] || l.targetMt) * days;
         // Output counts only what QC has passed into the tanks. Batches still under QC are shown as
         // awaiting QC and stay out of output, yield and cost until QC decides.
-        const output = (line) => sumOutput(passed(filteredBatches.filter((b) => b.line === line)));
         const awaitingMt = sumOutput(waiting(filteredBatches));
         const alerts = findAlerts(data, canOpen(user, 'qc'));
         return (
@@ -79,15 +79,15 @@ function PlantOverview({ dashboards }) {
                 {RANGES.map(([id, label]) => <option key={id} value={id}>Date range: {label}</option>)}
               </select>
               {dashboards?.some((d) => d.is_default) && <button type="button" className="btn btn-ghost btn-sm" id="overview-default" disabled={busy} onClick={makeDefault}>Make Overview open first</button>}
-              <button type="button" className="btn btn-primary btn-sm" id="quick-new-batch" onClick={() => navigate('/production')}>+ New Batch</button>
-              <button type="button" className="btn btn-outline btn-sm" id="quick-receive" onClick={() => navigate('/purchases/receipts')}>+ Receive Material</button>
+              {canOpen(user, 'production') && <button type="button" className="btn btn-primary btn-sm" id="quick-new-batch" onClick={() => navigate('/production')}>+ New Batch</button>}
+              {canOpen(user, 'purchases') && <button type="button" className="btn btn-outline btn-sm" id="quick-receive" onClick={() => navigate('/purchases/receipts')}>+ Receive Material</button>}
             </PageHeader>
 
-            <div className={sales ? 'grid-5' : 'grid-3'}>
+            <div className={sales ? 'grid-4' : 'grid-2'}>
               <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={`≈ ${daysOfCover(data)} days of production`} />
               <Kpi
-                label={`Produced ${period} (Emulsion / PMB)`} value={`${formatNum(output('Line 1'), 1)} / ${formatNum(output('Line 2'), 1)} MT`}
-                meta={`QC passed · target ${target['Line 1'] + target['Line 2']} MT${awaitingMt > 0 ? ` · ${formatNum(awaitingMt, 1)} MT awaiting QC` : ''}`}
+                label={`Produced ${period} (all lines)`} value={`${formatNum(sumOutput(passed(filteredBatches)), 1)} MT`}
+                meta={`QC passed · target ${LINES.reduce((s, l) => s + targetOf(l), 0)} MT${awaitingMt > 0 ? ` · ${formatNum(awaitingMt, 1)} MT awaiting QC` : ''}`}
               />
               {sales && (
                 <>
@@ -95,16 +95,16 @@ function PlantOverview({ dashboards }) {
                   <LinkKpi to="/sales/invoices?filter=open" label="Unpaid invoices" value={formatLakhs(sales.receivables)} meta={`${sales.overdueCount} overdue`} />
                 </>
               )}
-              <LinkKpi to="/diesel" label="Diesel in stock" value={litres(data.diesel.stock)} meta={dieselNote(data.diesel)} />
-            </div>
-
-            <div className="grid-2">
-              {['Line 1', 'Line 2'].map((line) => <LineCard key={line} line={line} data={data} output={output(line)} target={target[line]} costs={costs} />)}
             </div>
 
             <div className="grid-3">
+              {LINES.map((l) => <LineCard key={l.id} line={l} data={data} target={targetOf(l)} costs={costs} />)}
+            </div>
+
+            <div className="card trend-card"><h3 className="card-title">Production &amp; consumption – last 30 days</h3><ProductionTrend metrics={metrics} /></div>
+
+            <div className="grid-2">
               <div className="card"><h3 className="card-title">Live inventory (raw + finished)</h3><TankLevels tanks={tanks} /></div>
-              <div className="card"><h3 className="card-title">Production &amp; consumption – last 30 days</h3><ProductionTrend metrics={metrics} /></div>
               <div className="card">
                 <h3 className="card-title">Alerts <span className="badge badge-warning">{alerts.length}</span></h3>
                 {alerts.map((a) => {
@@ -134,7 +134,7 @@ function PlantOverview({ dashboards }) {
                         <td>{lineName(b.line)} · {b.grade}</td>
                         <td>{formatNum(b.bitumen_qty_mt, 2)} MT</td>
                         <td>{formatNum(b.additives_kg, 0)} kg</td>
-                        <td>{formatNum(b.finished_qty_mt, 2)} MT</td>
+                        <td>{formatMt(b.finished_qty_mt)} MT</td>
                         <td>{formatNum(b.yield_pct, 1)}%</td>
                         {costs && <><td>{formatINR(b.total_raw_cost)}</td><td>{formatINR(b.cost_per_mt)}</td></>}
                         <td>{b.operator_name || '—'}</td>
@@ -156,6 +156,8 @@ function PlantOverview({ dashboards }) {
 
 function LinkKpi({ to, label, value, meta }) {
   const navigate = useNavigate();
+  const { user } = useSession();
+  if (!canOpen(user, to.split('/')[1])) return <Kpi label={label} value={value} meta={meta} />;
   return (
     <button type="button" className="card kpi-link" onClick={() => navigate(to)}>
       <div className="kpi-label">{label}</div>
@@ -167,19 +169,19 @@ function LinkKpi({ to, label, value, meta }) {
 
 const Metric = ({ label, children }) => <div><div className="line-metric-label">{label}</div><div className="line-metric-val">{children}</div></div>;
 
-function LineCard({ line, data, output, target, costs }) {
+function LineCard({ line: { id: line, title }, data, target, costs }) {
   const list = data.filteredBatches.filter((b) => b.line === line);
   const running = runningDraft(data.drafts, line);
   const latest = running || list[0] || data.batches.find((b) => b.line === line);
   return (
     <div className="card">
       <div className="line-card-header">
-        <strong>{line === 'Line 1' ? 'Line 1 · Bitumen Emulsion' : 'Line 2 · PMB'}</strong>
+        <strong>{line} · {title}</strong>
         <span className={`badge ${running ? 'badge-success' : 'badge-neutral'}`}>{running ? 'Running' : 'Idle'}</span>
       </div>
       <div className="line-metrics">
         <Metric label="Current / latest batch">{latest ? `${latest.batch_no.slice(-6)} · ${latest.grade || 'grade not set'}` : '—'}</Metric>
-        <Metric label="Output / target">{formatNum(output, 1)} / {target} MT</Metric>
+        <Metric label="Output / target">{formatNum(sumOutput(passed(list)), 1)} / {target} MT</Metric>
         <Metric label="Avg yield">{formatNum(average([...passed(list), ...failed(list)], 'yield_pct'), 1)}%</Metric>
         <Metric label="Passed · in QC · failed">{passed(list).length} · {waiting(list).length} · {failed(list).length}</Metric>
       </div>
@@ -188,8 +190,11 @@ function LineCard({ line, data, output, target, costs }) {
   );
 }
 
-function findAlerts({ qc, tanks, qcFails, sales }, opensQc) {
+function findAlerts({ qc, tanks, qcFails, sales, correcting }, opensQc) {
   const alerts = [];
+  Object.entries(correcting).filter(([, list]) => list.length).forEach(([kind, list]) => alerts.push({
+    type: 'warning', title: 'Being corrected', to: opensQc ? `/qc/${kind}` : null, desc: `${list.map((x) => x.no).join(', ')} taken back from QC and not sent again yet.`
+  }));
   if (qc.total > 0) {
     const parts = [qc.purchase && plural(qc.purchase, 'goods receipt'), qc.production && plural(qc.production, 'production batch', 'production batches')].filter(Boolean);
     alerts.push({
@@ -197,7 +202,7 @@ function findAlerts({ qc, tanks, qcFails, sales }, opensQc) {
       desc: `${parts.join(' and ')} not yet added to inventory.${opensQc ? ' Open the QC dashboard.' : ' Waiting for QC approval.'}`
     });
   }
-  tanks.filter(isLow).forEach((t) => alerts.push({ type: 'danger', title: 'Low stock', desc: `${t.name} at ${percentOf(t)}% (reorder at ${t.reorder_pct}%)` }));
+  tanks.filter(isLow).forEach((t) => alerts.push({ type: 'danger', title: 'Low stock', desc: lowText(t) }));
   qcFails.forEach((b) => alerts.push({ type: 'danger', title: 'QC fail', desc: `Batch ${b.batch_no} (${b.grade}) rejected by QC, yield ${formatNum(b.yield_pct, 1)}%` }));
   if (sales?.overdueCount > 0) {
     alerts.push({ type: 'warning', title: 'Overdue invoices', desc: `${sales.overdueCount} invoices past due date (${formatLakhs(sales.overdueAmount)})` });

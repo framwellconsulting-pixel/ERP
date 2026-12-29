@@ -1,11 +1,11 @@
 import express from 'express';
-import { manager, plantStaff } from '../middleware/access.js';
+import { manager, overviewStaff } from '../middleware/access.js';
 import * as dailyReport from '../controllers/dailyReport.js';
 import * as dashboards from '../controllers/dashboards.js';
 
 const router = express.Router();
 
-router.get('/overview', plantStaff, dashboards.overview);
+router.get('/overview', overviewStaff, dashboards.overview);
 router.get('/inventory', manager, dashboards.inventory);
 router.get('/widgets', manager, dashboards.widgets);
 router.get('/daily-report', manager, dailyReport.show);

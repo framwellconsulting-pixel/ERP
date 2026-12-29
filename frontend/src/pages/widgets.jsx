@@ -1,8 +1,9 @@
 // The widget library for custom dashboards. render(d, openBatch) gets the data of GET /api/widgets.
 // Render functions must not use hooks: a fault in one shows a message in that widget only.
-import { formatDate, formatINR, formatLakhs, formatNum, lineName, litres, today } from '../format.js';
-import { Badge, percentOf } from '../ui.jsx';
-import { BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, dieselNote, isLow, runningDraft, sumOutput } from './plantParts.jsx';
+import { LINES, lineName, loadText } from '../../../shared/plant.js';
+import { formatDate, formatINR, formatLakhs, formatMt, formatNum, today } from '../format.js';
+import { Badge } from '../ui.jsx';
+import { BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, isLow, lowText, runningDraft, sumOutput } from './plantParts.jsx';
 
 const kpi = (label, value, meta, tone = '') => (
   <>
@@ -43,8 +44,10 @@ const title = (text, note) => <h3 className="card-title">{text}{note && <> <span
 const isLate = (po) => Boolean(po.expected_date) && po.expected_date < today();
 
 function findAlerts(d) {
-  const alerts = d.tanks.filter(isLow).map((t) => ({ type: 'danger', title: 'Low stock', desc: `${t.name} at ${percentOf(t)}% (reorder at ${t.reorder_pct}%)` }));
+  const alerts = d.tanks.filter(isLow).map((t) => ({ type: 'danger', title: 'Low stock', desc: lowText(t) }));
   if (d.qc.total) alerts.push({ type: 'warning', title: 'Awaiting QC', desc: `${d.qc.purchase} goods receipts and ${d.qc.production} batches not yet added to inventory` });
+  const correcting = Object.values(d.correcting).flat().map((x) => x.no);
+  if (correcting.length) alerts.push({ type: 'warning', title: 'Being corrected', desc: `${correcting.join(', ')} taken back from QC and not sent again yet` });
   d.qcFails.forEach((b) => alerts.push({ type: 'danger', title: 'QC fail', desc: `Batch ${b.batch_no} (${b.grade}) rejected by QC, yield ${formatNum(b.yield_pct, 1)}%` }));
   if (d.sales.overdueCount) alerts.push({ type: 'warning', title: 'Overdue invoices', desc: `${d.sales.overdueCount} invoices, ${formatLakhs(d.sales.overdueAmount)} past due` });
   const late = d.purchases.openPos.filter(isLate);
@@ -57,19 +60,15 @@ export const WIDGETS = {
     title: 'Bitumen in stock', category: 'Inventory', size: 1, desc: 'Total bitumen across tanks and days of cover.',
     render: (d) => kpi('Bitumen in stock', `${formatNum(bitumenStock(d.tanks), 1)} MT`, `≈ ${daysOfCover(d)} days of production`)
   },
-  'kpi-diesel': {
-    title: 'Diesel in stock', category: 'Inventory', size: 1, desc: 'Litres in stock, used today and days left.',
-    render: (d) => kpi('Diesel in stock', litres(d.diesel.stock), dieselNote(d.diesel))
-  },
   'kpi-produced': {
-    title: 'Produced today', category: 'Production', size: 1, desc: 'Emulsion and PMB output from today’s batches.',
+    title: 'Produced today', category: 'Production', size: 1, desc: 'Output of today’s batches, in total and per line.',
     render(d) {
       // Only output QC has passed counts as produced; batches still under QC are listed separately.
       const done = d.todayBatches.filter((b) => b.status === 'Done');
       const waiting = d.todayBatches.filter((b) => b.status === 'Under QC');
-      const output = (line) => formatNum(sumOutput(done.filter((b) => b.line === line)), 1);
-      return kpi('Produced today (Emulsion / PMB)', `${output('Line 1')} / ${output('Line 2')} MT`,
-        `${done.length} batches QC passed${waiting.length ? ` · ${formatNum(sumOutput(waiting), 1)} MT awaiting QC` : ''}`);
+      const perLine = LINES.map((l) => `${l.name} ${formatNum(sumOutput(done.filter((b) => b.line === l.id)), 1)}`).join(' · ');
+      return kpi('Produced today', `${formatNum(sumOutput(done), 1)} MT`,
+        `${perLine}${waiting.length ? ` · ${formatNum(sumOutput(waiting), 1)} MT awaiting QC` : ''}`);
     }
   },
   'kpi-dispatched': {
@@ -88,10 +87,6 @@ export const WIDGETS = {
     title: 'Sales this month', category: 'Sales', size: 1, desc: 'Invoiced value (before GST) since the 1st.',
     render: (d) => kpi('Sales this month', formatLakhs(d.sales.monthSales), `${d.sales.monthInvoiceCount} invoices · before GST`)
   },
-  'kpi-open-orders': {
-    title: 'Orders to invoice', category: 'Sales', size: 1, desc: 'Confirmed sales orders not yet invoiced.',
-    render: (d) => kpi('Orders to invoice', d.sales.openOrders.length, `${formatLakhs(d.sales.openOrders.reduce((s, o) => s + o.to_invoice, 0))} incl. GST still to bill`)
-  },
   'kpi-open-pos': {
     title: 'Open PO count & value', category: 'Purchases', size: 1, desc: 'Value on order and deliveries due this week.',
     render: (d) => kpi('Open purchase orders', d.purchases.openPos.length, `${formatLakhs(d.purchases.openPoValue)} on order · ${d.purchases.dueThisWeek} due in 7 days`)
@@ -101,7 +96,7 @@ export const WIDGETS = {
     render: (d) => (
       <>
         {title('Production lines · today')}
-        {['Line 1', 'Line 2'].map((line) => {
+        {LINES.map(({ id: line }) => {
           const list = d.todayBatches.filter((b) => b.line === line);
           const running = runningDraft(d.drafts, line);
           const latest = running || list[0] || d.batches.find((b) => b.line === line);
@@ -205,7 +200,7 @@ export const WIDGETS = {
           <tr key={g.id}>
             <td>{g.grn_no.slice(-6)}</td>
             <td>{g.material}</td>
-            <td className="num">{formatNum(g.net_mt, 1)} MT</td>
+            <td className="num">{loadText(g.material, g.net_mt, 1)}</td>
             <td>{g.status === 'Draft' ? <Badge>Draft</Badge> : <Badge tone={{ Accepted: 'success', Hold: 'warning', 'Under QC': 'warning' }[g.qc_result] || 'danger'}>{g.qc_result}</Badge>}</td>
           </tr>
         )), 'No receipts yet.')}
@@ -221,7 +216,7 @@ export const WIDGETS = {
           <tr key={b.id} className="clickable-row" data-batch-id={b.id} onClick={() => openBatch(b.id)}>
             <td>{b.batch_no}</td>
             <td>{lineName(b.line)} · {b.grade}</td>
-            <td className="num">{formatNum(b.finished_qty_mt, 2)} MT</td>
+            <td className="num">{formatMt(b.finished_qty_mt)} MT</td>
             <td className="num">{formatNum(b.yield_pct, 1)}%</td>
             <td className="num">{formatINR(b.cost_per_mt)}</td>
             <td><BatchStatus status={b.status} /></td>

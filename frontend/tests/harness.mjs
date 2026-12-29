@@ -1,7 +1,7 @@
 // Starts the real server with its own temporary demo database, and opens it in a headless Chrome of its own,
 // without any npm package. Used by check.mjs. Build the screens first: npm run build
 //   const b = await launch();
-//   const p = await b.login('Manager');      // 'Manager' | 'QC' | 'Operator'; each has its own cookies, all share one server
+//   const p = await b.login('Manager');      // a role from ROLE_NAMES in shared/plant.js; each has its own cookies, all share one server
 //   await p.go('/purchases/bom')             // opens a page inside the app and waits until it has loaded
 //   await p.ev(`expression`)                 // runs in the page and returns the value
 //   await p.until(`expression`)              // waits until it is true
@@ -9,6 +9,7 @@
 //   await p.press('Save as draft', '#doc-form', 2)        // real mouse click on the button with this text
 //   await p.drag(selector, 200, 80)          // presses, moves by that many pixels, lets go
 //   await p.mouse(selector, 2)               // real mouse click; 2 = double-click.  p.click(selector) = plain click
+//   await p.enter(selector)                  // the Enter key in that field
 //   await p.fill(selector, value); await p.upload(selector, file); await p.size(390, 844); await p.shot('file.png')
 //   await p.printedPages()                   // how many sheets the page prints on
 //   p.errors = console errors, p.dialogs = confirm/alert texts (always accepted)
@@ -115,6 +116,7 @@ export async function launch({ timeoutMs = 150000 } = {}) {
     p.mouse = async (sel, clicks = 1) => {
       const { x, y } = await p.ev(`(() => { const e = ${el(sel)}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
       for (let n = 1; n <= clicks; n += 1) {
+        if (n > 1) await sleep(120); // a person's double-click: by then the first click may have saved and closed the window
         for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: n });
       }
     };
@@ -124,6 +126,11 @@ export async function launch({ timeoutMs = 150000 } = {}) {
         if (!found) throw new Error('No button "' + ${JSON.stringify(text)} + '" in ' + ${JSON.stringify(scope)});
         found.setAttribute('data-press', ''); }`);
       await p.mouse('[data-press]', clicks);
+    };
+    // Enter in a field, the way a keyboard sends it.
+    p.enter = async (sel) => {
+      await p.ev(`${el(sel)}.focus()`);
+      for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' && { text: '\r' }) });
     };
     p.drag = async (sel, dx, dy) => {
       const { x, y } = await p.ev(`(() => { const e = ${el(sel)}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);

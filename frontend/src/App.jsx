@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { ROLE_NAMES } from '../../shared/plant.js';
 import { get, post, whenSignedOut } from './api.js';
-import { SessionContext, canOpen, homePage } from './session.js';
+import { SessionContext, canOpen, homePage, isManager, seesPurchasePrices } from './session.js';
 import { PageFault, Toasts, toast } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import { PAGES } from './pages/index.js';
@@ -12,7 +13,6 @@ const MENU = [
   ['purchases', '⬇', 'Purchases'],
   ['qc', '✓', 'QC Dashboard'],
   ['sales', '₹', 'Sales'],
-  ['diesel', '◒', 'Diesel'],
   ['report', '▤', 'Daily Report']
 ];
 
@@ -97,9 +97,9 @@ function Shell({ user, demo, onSignOut }) {
             <div className="user-pill">
               <span className="dot-online" />
               <span>{user.name}</span>
-              <span className="role-tag">{user.role}</span>
+              <span className="role-tag">{ROLE_NAMES[user.role]}</span>
             </div>
-            {demo && user.role === 'Manager' && <button type="button" className="btn btn-outline btn-sm" id="reset-db-btn" title="Restore the sample data" onClick={resetDemo}>Reset Demo DB</button>}
+            {demo && isManager(user) && <button type="button" className="btn btn-outline btn-sm" id="reset-db-btn" title="Restore the sample data" onClick={resetDemo}>Reset Demo DB</button>}
             <button type="button" className="btn btn-outline btn-sm" id="logout-btn" onClick={leave}>Log out</button>
           </div>
         </header>
@@ -111,7 +111,7 @@ function Shell({ user, demo, onSignOut }) {
               {MENU.filter(([id]) => canOpen(user, id)).map(([id, icon, label]) => (
                 <button key={id} type="button" data-page={id} className={`nav-item ${id === page ? 'active' : ''}`} aria-current={id === page ? 'page' : undefined} onClick={() => navigate(`/${id}`)}>
                   <span className="nav-icon">{icon}</span>
-                  <span>{label}</span>
+                  <span>{id === 'purchases' && !seesPurchasePrices(user) ? 'Goods Receipts' : label}</span>
                   {id === 'qc' && waiting > 0 && <span className="nav-count" title="Waiting for QC">{waiting}</span>}
                 </button>
               ))}

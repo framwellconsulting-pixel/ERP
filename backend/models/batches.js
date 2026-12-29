@@ -1,8 +1,10 @@
 // Production batches.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { QC_TAG, MATERIALS, materialInfo, round2, qtyText, nowStamp, nextDocNo, yearly } from './common.js';
+import { QC_TAG, MATERIALS, batchInputKg, materialInfo, lineInfo, readOutput, round2, qtyText, nowStamp, nextDocNo, yearly } from './common.js';
 import { tankSpace, spaceError, oldestLot, fifoDraw } from './stock.js';
 import { insertQcRequest } from './qc.js';
+import { checkMayFinish } from './corrections.js';
+import { containersOf, saveContainers, usedSizes, withContainers } from './containers.js';
 
 const nextBatchNo = () => nextDocNo('production_batches', 'batch_no', yearly('B'), 1242);
 
@@ -25,17 +27,17 @@ export function getBatchContext(line, draftId) {
     ? rows("SELECT * FROM batch_materials WHERE batch_id = ? AND material != 'Bitumen'", [draft.id])
     : [];
 
-  return { tanks, recentEntries, nextBatchNo: nextBatchNo(), fifoRates, bitumenTankLots, draft, draftMaterials };
-}
+  const grades = rows('SELECT grade FROM products WHERE line = ? GROUP BY grade ORDER BY MIN(id)', [line]).map((p) => p.grade);
 
-const LINE_OUTPUT = { 'Line 1': 'finished_emulsion', 'Line 2': 'finished_pmb' };
+  return { tanks, grades, containerSizes: usedSizes(), draftContainers: draft ? containersOf(draft.id) : [], recentEntries, nextBatchNo: nextBatchNo(), fifoRates, bitumenTankLots, draft, draftMaterials };
+}
 
 // Checks a batch before it is submitted. Returns one entry per material, so two rows of the same material
 // are checked against the stock together, and the yield.
 function checkBatch(payload) {
   const bitumenQty = Number(payload.bitumenQty);
-  const finishedQty = Number(payload.finishedQty);
-  if (!(bitumenQty > 0) || !(finishedQty > 0)) throw new Error('Enter the bitumen and finished quantities; both must be more than 0.');
+  const { finishedQty } = payload;
+  if (!(bitumenQty > 0)) throw new Error('Enter the bitumen quantity; it must be more than 0.');
   if (!row('SELECT 1 AS x FROM products WHERE line = ? AND grade = ?', [payload.line, payload.grade])) {
     throw new Error(`Select a grade that is made on ${payload.line}.`);
   }
@@ -53,15 +55,29 @@ function checkBatch(payload) {
     const entry = byMaterial[info.name] || (byMaterial[info.name] = { material: info.name, unit: info.unit, qty: 0, lotNo: item.lotNo });
     entry.qty += qty;
   });
+  if (payload.outputError) throw new Error(payload.outputError);
+  if (!(finishedQty > 0)) throw new Error('The output comes to less than 1 kg. Check the containers.');
   const items = Object.values(byMaterial);
-  const inputKg = bitumenQty * 1000 + items.reduce((s, it) => s + it.qty, 0); // 1 L of water = 1 kg
+  const inputKg = batchInputKg(bitumenQty, items);
   if (finishedQty * 1000 > inputKg + 1e-6) {
     throw new Error(`Finished quantity (${qtyText(finishedQty)} MT) is more than the raw material used (${qtyText(inputKg / 1000)} MT). Check the quantities.`);
   }
   return { items, yieldPct: round2((finishedQty * 100000) / inputKg) };
 }
 
-export function saveBatch(payload) {
+// An older draft holds a quantity but no containers. It stays until containers replace it.
+function oldDraftQty(draftId) {
+  const draft = row('SELECT finished_qty_mt FROM production_batches WHERE id = ?', [draftId]);
+  return draft && !readOutput(containersOf(draftId)).finishedQty ? draft.finished_qty_mt : 0;
+}
+
+export function saveBatch(sent) {
+  if (!lineInfo(sent.line)) throw new Error('Choose one of the production lines.');
+  const typed = sent.containers ?? [];
+  if (!Array.isArray(typed) || typed.some((c) => !c || typeof c !== 'object')) throw new Error('The output must be a list of container sizes and counts.');
+  // The finished quantity is what the containers add up to, whatever total the browser sends.
+  const filled = readOutput(typed);
+  const payload = { ...sent, finishedQty: filled.finishedQty, outputError: filled.error };
   const stamp = nowStamp();
   // A submitted batch waits for QC: finished goods reach the output tank only on QC approval.
   const status = payload.isSubmit ? QC_TAG : 'Draft';
@@ -69,12 +85,15 @@ export function saveBatch(payload) {
   return transaction(() => {
     const draftId = payload.draftId ? Number(payload.draftId) : null;
     let batchId = draftId;
+    let draft = null;
     const checked = payload.isSubmit ? checkBatch(payload) : { items: payload.items || [], yieldPct: Number(payload.yieldPct) || 0 };
 
     if (draftId) {
-      const draft = row('SELECT id FROM production_batches WHERE id = ? AND status = ?', [draftId, 'Draft']);
+      if (!payload.isSubmit) payload.finishedQty = payload.finishedQty || oldDraftQty(draftId);
+      draft = row('SELECT * FROM production_batches WHERE id = ? AND status = ?', [draftId, 'Draft']);
       if (!draft) throw new Error('This draft has already been submitted. Open the page again to start a new batch.');
-      // The operator who started the batch stays on it, whoever submits it. It counts on the day it is submitted.
+      checkMayFinish(draft, draft.batch_no, payload.role);
+      // The operator who started the batch stays on it, whoever submits it. It counts on the day it is submitted; a corrected batch keeps its day.
       run(
         `UPDATE production_batches SET line=?, grade=?, output_tank_id=?, bitumen_tank_id=?, bitumen_qty_mt=?,
           bitumen_temp_c=?, soap_ph=?, blending_temp_c=?, mixing_time_min=?, finished_qty_mt=?, start_time=?,
@@ -85,7 +104,7 @@ export function saveBatch(payload) {
           payload.line, payload.grade || '', payload.outputTankId, payload.bitumenTankId, payload.bitumenQty,
           payload.bitumenTemp, payload.soapPh, payload.blendTemp, payload.mixTime, payload.finishedQty,
           payload.startTime, payload.endTime, qcStatus, payload.totalCost, payload.costPerMt,
-          checked.yieldPct, payload.remarks, status, payload.isSubmit ? 1 : 0, stamp, draftId
+          checked.yieldPct, payload.remarks, status, payload.isSubmit && !draft.reopened_by, stamp, draftId
         ]
       );
       run('DELETE FROM batch_materials WHERE batch_id = ?', [draftId]);
@@ -106,9 +125,11 @@ export function saveBatch(payload) {
       batchId = row('SELECT last_insert_rowid() AS id').id;
     }
 
-    const addMaterial = (material, lotNo, qty, unit, rate, cost) => run(
-      'INSERT INTO batch_materials (batch_id, material, lot_no, qty, unit, rate, cost) VALUES (?,?,?,?,?,?,?)',
-      [batchId, material, lotNo, qty, unit, rate, cost]
+    saveContainers(batchId, payload.isSubmit ? filled.containers : typed);
+
+    const addMaterial = (material, lotNo, qty, unit, rate, cost, drawn = null) => run(
+      'INSERT INTO batch_materials (batch_id, material, lot_no, qty, unit, rate, cost, drawn_qty) VALUES (?,?,?,?,?,?,?,?)',
+      [batchId, material, lotNo, qty, unit, rate, cost, drawn]
     );
 
     if (!payload.isSubmit) {
@@ -119,14 +140,14 @@ export function saveBatch(payload) {
     }
 
     const source = row('SELECT * FROM tanks WHERE id = ? AND category = ?', [payload.bitumenTankId, 'bitumen']);
-    const output = row('SELECT * FROM tanks WHERE id = ? AND category = ?', [payload.outputTankId, LINE_OUTPUT[payload.line] || '']);
+    const output = row('SELECT * FROM tanks WHERE id = ? AND category = ?', [payload.outputTankId, lineInfo(payload.line)?.output]);
     if (!source || source.current_mt + 1e-9 < payload.bitumenQty) {
       throw new Error('The selected bitumen tank does not have enough stock.');
     }
     if (!output) throw new Error(`Select an output tank for ${payload.line}.`);
     const outSpace = tankSpace(output);
     if (outSpace.free + 1e-9 < payload.finishedQty) {
-      throw spaceError(output, outSpace, payload.finishedQty, 'The selected output tank does not have enough free capacity. It');
+      throw spaceError(outSpace, payload.finishedQty, 'The selected output tank does not have enough free capacity. It');
     }
 
     const bitumen = fifoDraw('Bitumen', payload.bitumenQty, { tankId: payload.bitumenTankId, preferredLot: payload.bitumenLotNo });
@@ -155,15 +176,15 @@ export function saveBatch(payload) {
     const consume = ({ lot, take }, material) => {
       const cost = round2(take * lot.landed_rate);
       totalCost += cost;
-      addMaterial(material, lot.lot_no, Math.round(take * 10000) / 10000, lot.unit, lot.landed_rate, cost);
+      addMaterial(material, lot.lot_no, Math.round(take * 10000) / 10000, lot.unit, lot.landed_rate, cost, take);
       run('UPDATE raw_material_lots SET remaining_qty = remaining_qty - ? WHERE id = ?', [take, lot.id]);
-      // Additives are stored in kg; their store tanks are tracked in MT.
+      // These lots are in kg, or litres for diesel; their tanks hold thousands of that.
       if (material !== 'Bitumen' && lot.tank_id) {
         run('UPDATE tanks SET current_mt = MAX(current_mt - ?, 0) WHERE id = ?', [lot.unit === 'MT' ? take : take / 1000, lot.tank_id]);
       }
     };
     bitumen.draws.forEach((d) => consume(d, 'Bitumen'));
-    run('UPDATE tanks SET current_mt = current_mt - ? WHERE id = ?', [payload.bitumenQty, payload.bitumenTankId]);
+    run('UPDATE tanks SET current_mt = current_mt - ? WHERE id = ?', [bitumen.draws.reduce((s, d) => s + d.take, 0), payload.bitumenTankId]);
     additives.forEach(({ item, draws }) => draws.forEach((d) => consume(d, item.material)));
 
     // The cost sheet is what the lots actually cost, which can differ from the form's preview when a lot ran out.
@@ -171,7 +192,7 @@ export function saveBatch(payload) {
     run('UPDATE production_batches SET total_raw_cost = ?, cost_per_mt = ? WHERE id = ?',
       [totalCost, payload.finishedQty > 0 ? round2(totalCost / payload.finishedQty) : 0, batchId]);
 
-    const qc = insertQcRequest('production', batchId, payload.operatorName || 'Operator', stamp);
+    const qc = insertQcRequest('production', batchId, (draft?.reopened_by && draft.operator_name) || payload.operatorName || 'Operator', stamp);
     return { batchId, batchNo: batchNoOf(batchId), qcRequestId: qc.id, qcNo: qc.qcNo };
   });
 }
@@ -179,8 +200,9 @@ export function saveBatch(payload) {
 const batchNoOf = (id) => row('SELECT batch_no FROM production_batches WHERE id = ?', [id]).batch_no;
 
 export function getBatchDetails(id) {
+  const batch = row('SELECT * FROM production_batches WHERE id = ?', [Number(id)]);
   return {
-    batch: row('SELECT * FROM production_batches WHERE id = ?', [Number(id)]),
+    batch: batch && withContainers(batch),
     materials: rows('SELECT * FROM batch_materials WHERE batch_id = ?', [Number(id)])
   };
 }

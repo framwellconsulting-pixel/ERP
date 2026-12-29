@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { rows } from '../storage/db.js';
 import { initializedEnv, plantDate } from './helpers/env.mjs';
 
 const tank = (DB, id) => DB.getDashboardData('today').tanks.find((t) => t.id === id).current_mt;
@@ -12,10 +13,9 @@ const accepted = (DB, material) => {
 };
 // The bitumen tank with the most free room, counting space held for receipts under QC.
 const roomiestBitumenTank = (DB) => {
-  const pendingByTank = {};
-  DB.getQcRequests().purchase.filter((r) => r.status === 'Pending').forEach((r) => { pendingByTank[r.tank_id] = (pendingByTank[r.tank_id] || 0) + r.net_mt; });
-  return DB.getDashboardData('today').tanks.filter((t) => t.category === 'bitumen')
-    .map((t) => ({ ...t, free: t.capacity_mt - t.current_mt - (pendingByTank[t.id] || 0) }))
+  const { tanks } = DB.getDashboardData('today');
+  const held = (id) => rows("SELECT COALESCE(SUM(net_mt), 0) AS q FROM goods_receipts WHERE qc_result = 'Under QC' AND tank_id = ?", [id])[0].q;
+  return tanks.filter((t) => t.category === 'bitumen').map((t) => ({ ...t, free: t.capacity_mt - t.current_mt - held(t.id) }))
     .sort((a, b) => b.free - a.free)[0];
 };
 
@@ -23,12 +23,14 @@ test('initializes a demo plant history that runs up to today and is saved to the
   const env = await initializedEnv();
   const data = env.DB.getDashboardData('today');
 
-  assert.equal(data.tanks.length, 6);
+  assert.equal(data.tanks.length, 8);
   assert.ok(data.batches.length > 100, 'weeks of production history');
   assert.equal(data.metrics.length, 30);
   assert.equal(data.metrics[29].metric_date, plantDate(), 'the trend ends today');
   assert.ok(data.filteredBatches.length >= 1, 'batches were made today');
   assert.equal(data.stats.seed_skipped, 0, 'every planned step of the history went through');
+  const open = env.DB.getSalesContext().challans.filter((d) => ['Draft', 'Dispatched'].includes(d.status)).map((d) => d.status);
+  assert.deepEqual(open.sort(), ['Dispatched', 'Draft'], 'one challan waits for its tanker, one is on the road and not invoiced');
   assert.ok(fs.statSync(env.file).size > 100000);
 });
 
@@ -43,7 +45,7 @@ test('submits production to QC, adds finished stock only on approval, and keeps 
 
   const saved = await env.DB.saveBatch({
     isSubmit: true, draftId: null, batchNo: context.nextBatchNo, line: 'Line 1', grade: 'RS', outputTankId: 5, bitumenTankId: 1,
-    bitumenQty: 10, bitumenTemp: 142, soapPh: 2.4, blendTemp: 0, mixTime: 0, finishedQty: 15, startTime: '14:00', endTime: '16:00',
+    bitumenQty: 10, bitumenTemp: 142, soapPh: 2.4, blendTemp: 0, mixTime: 0, containers: [{ capacityKg: 1000, count: 15 }], startTime: '14:00', endTime: '16:00',
     qcStatus: 'Pass', totalCost: 494250, costPerMt: 32950, yieldPct: 98, operatorName: 'R. Sharma', remarks: 'Test batch', status: 'Done',
     bitumenLotNo: bitumenLot.lot_no, bitumenRate: bitumenLot.landed_rate, bitumenCost: 10 * bitumenLot.landed_rate,
     items: [{ material: 'Water', qty: 5200, unit: 'L' },
@@ -96,7 +98,7 @@ test('a batch larger than the oldest lot draws the rest from the next lots, olde
 
   const { batchId } = DB.saveBatch({
     isSubmit: true, batchNo: context.nextBatchNo, line: 'Line 2', grade: 'PMB 70', outputTankId: 6, bitumenTankId: 1, bitumenQty: qty,
-    bitumenTemp: 175, soapPh: 0, blendTemp: 182, mixTime: 95, finishedQty: 1, startTime: '', endTime: '', totalCost: 1, costPerMt: 1,
+    bitumenTemp: 175, soapPh: 0, blendTemp: 182, mixTime: 95, containers: [{ capacityKg: 200, count: 5 }], startTime: '', endTime: '', totalCost: 1, costPerMt: 1,
     yieldPct: 98, operatorName: 'A. Patel', remarks: '', bitumenLotNo: first.lot_no, bitumenRate: first.landed_rate, bitumenCost: 1, items: []
   });
   const used = DB.getBatchDetails(batchId).materials.filter((m) => m.material === 'Bitumen');
@@ -118,7 +120,7 @@ test('rejects batches that exceed tank capacity without changing stock', async (
 
   assert.throws(() => env.DB.saveBatch({
     isSubmit: true, draftId: null, batchNo: context.nextBatchNo, line: 'Line 1', grade: 'RS', outputTankId: 5, bitumenTankId: 1,
-    bitumenQty: 10, bitumenTemp: 142, soapPh: 2.4, blendTemp: 0, mixTime: 0, finishedQty: 80, startTime: '14:00', endTime: '16:00',
+    bitumenQty: 10, bitumenTemp: 142, soapPh: 2.4, blendTemp: 0, mixTime: 0, containers: [{ capacityKg: 1000, count: 80 }], startTime: '14:00', endTime: '16:00',
     qcStatus: 'Pass', totalCost: 485000, costPerMt: 6063, yieldPct: 100, operatorName: 'R. Sharma', remarks: '', status: 'Done',
     bitumenLotNo: context.bitumenTankLots[1].lot_no, bitumenRate: 48500, bitumenCost: 485000, items: [{ material: 'Water', qty: 75000, unit: 'L' }]
   }), /not have enough free capacity/);
@@ -136,8 +138,8 @@ test('confirms receipts into QC, adds stock only on approval, and keeps the new 
 
   const saved = await env.DB.saveReceipt({
     isConfirm: true, grnNo: context.nextGrnNo, lotNo: 'LOT-BIT-TEST-01', material: 'Bitumen', supplierId: 2, challanNo: 'CH-TEST-101',
-    vehicleNo: 'MH-12-AB-1234', challanQty: 10, grossKg: 22000, tareKg: 12000, rate: 48000, freight: 10000, tax: 2000, grade: 'VG-30',
-    tempC: 150, certName: '', qcResult: 'Accepted', tankId: target.id, remarks: 'Integration test GRN'
+    vehicleNo: 'MH-12-AB-1234', challanQty: 10, grossKg: 22000, tareKg: 12000, rate: 48000, freight: 10000, tax: 2000,
+    qcResult: 'Accepted', remarks: 'Integration test GRN'
   });
 
   near(tank(env.DB, target.id), before);
@@ -162,8 +164,8 @@ test('rejects overflowing receipts and reset rebuilds the demo plant', async () 
 
   assert.throws(() => env.DB.saveReceipt({
     isConfirm: true, grnNo: context.nextGrnNo, lotNo: 'LOT-BIT-OVERFLOW', material: 'Bitumen', supplierId: 2, challanNo: 'CH-OVERFLOW',
-    vehicleNo: 'MH-12-AB-1234', challanQty: 100, grossKg: 112000, tareKg: 12000, rate: 48000, freight: 0, tax: 0, grade: 'VG-30',
-    tempC: 150, certName: '', qcResult: 'Accepted', tankId: 2, remarks: ''
+    vehicleNo: 'MH-12-AB-1234', challanQty: 100, grossKg: 112000, tareKg: 12000, rate: 48000, freight: 0, tax: 0,
+    qcResult: 'Accepted', remarks: ''
   }), /only [\d.]+ MT free/);
 
   env.DB.createInvoice({ customerId: 1, invoiceDate: plantDate(), dueDate: plantDate(), items: [{ productId: 1, qty: 1, rate: 38500 }], issue: false });

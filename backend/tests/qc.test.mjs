@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { rows } from '../storage/db.js';
 import { initializedEnv, plantDate, snapshotOf, saveSnapshot } from './helpers/env.mjs';
 
 const tank = (DB, id) => DB.getDashboardData('today').tanks.find((t) => t.id === id).current_mt;
@@ -7,9 +8,14 @@ const near = (actual, expected, msg) => assert.ok(Math.abs(actual - expected) < 
 const requestOf = (DB, kind, id) => DB.getQcRequests()[kind].find((r) => r.id === id);
 // MT held in a tank for items waiting for QC (not yet stock, but taking space).
 const heldIn = (DB, tankId) => {
-  const { purchase, production } = DB.getQcRequests();
-  return purchase.filter((r) => r.status === 'Pending' && r.tank_id === tankId).reduce((s, r) => s + r.net_mt, 0)
-    + production.filter((r) => r.status === 'Pending' && !r.stock_posted && r.output_tank_id === tankId).reduce((s, r) => s + r.finished_qty_mt, 0);
+  const batches = DB.getQcRequests().production.filter((r) => r.status === 'Pending' && !r.stock_posted && r.output_tank_id === tankId);
+  const [{ q }] = rows("SELECT COALESCE(SUM(net_mt), 0) AS q FROM goods_receipts WHERE qc_result = 'Under QC' AND tank_id = ?", [tankId]);
+  return q + batches.reduce((s, r) => s + r.finished_qty_mt, 0);
+};
+// The tank the server picked for a receipt.
+const tankIdOf = (DB, { lotNo }) => {
+  const { lots, tanks } = DB.getInventory();
+  return tanks.find((t) => t.name === lots.find((l) => l.lot_no === lotNo).tank_name).id;
 };
 const freeIn = (DB, tankId) => {
   const t = DB.getDashboardData('today').tanks.find((x) => x.id === tankId);
@@ -20,12 +26,12 @@ const accepted = (DB, material) => {
   return DB.planRequirements([{ bomId: bom.id, qty: 10 }]).find((r) => r.material === material).available;
 };
 
-// A bitumen receipt (spot purchase unless a PO line is given) into tank 2, sent to QC.
+// A bitumen receipt (spot purchase unless a PO line is given), sent to QC.
 function receipt(DB, overrides = {}) {
   return DB.saveReceipt({
     isConfirm: true, grnNo: DB.getGrnContext().nextGrnNo, lotNo: `LOT-BIT-T-${Math.random().toString(36).slice(2, 7)}`,
     material: 'Bitumen', supplierId: 2, challanNo: 'CH-T', vehicleNo: 'MH-12-T', challanQty: 5, grossKg: 17400,
-    tareKg: 12400, rate: 48000, freight: 0, tax: 0, grade: 'VG-30', tempC: 150, certName: '', tankId: 2, remarks: '',
+    tareKg: 12400, rate: 48000, freight: 0, tax: 0, remarks: '',
     ...overrides
   });
 }
@@ -35,7 +41,7 @@ function pmbBatch(DB, finishedQty = 5, overrides = {}) {
   const ctx = DB.getBatchContext('Line 2');
   return DB.saveBatch({
     isSubmit: true, batchNo: ctx.nextBatchNo, line: 'Line 2', grade: 'PMB 40', outputTankId: 6, bitumenTankId: 1, bitumenQty: 1,
-    bitumenTemp: 175, soapPh: 0, blendTemp: 182, mixTime: 95, finishedQty, startTime: '', endTime: '', totalCost: 48500,
+    bitumenTemp: 175, soapPh: 0, blendTemp: 182, mixTime: 95, containers: [{ capacityKg: finishedQty * 100, count: 10 }], startTime: '', endTime: '', totalCost: 48500,
     costPerMt: 9700, yieldPct: 98, operatorName: 'A. Patel', remarks: '', bitumenLotNo: ctx.bitumenTankLots[1].lot_no,
     bitumenRate: 48500, bitumenCost: 48500, items: [{ material: 'Water', qty: finishedQty * 1000, unit: 'L' }], ...overrides
   });
@@ -99,8 +105,7 @@ test('approving a goods receipt adds stock, releases the lot, and receives the P
   const pending = DB.qcPendingCounts().purchase;
   const grn = DB.saveReceipt({
     isConfirm: true, grnNo: DB.getGrnContext().nextGrnNo, lotNo: 'LOT-EMU-TEST', material: 'Emulsifier', supplierId: 4, challanNo: 'CH-E',
-    vehicleNo: 'MH-14-E', challanQty: 1.5, grossKg: 13900, tareKg: 12400, rate: 185, freight: 0, tax: 0, grade: 'Standard', tempC: 30,
-    certName: '', tankId: 3, remarks: '', poItemId: line.id
+    vehicleNo: 'MH-14-E', challanQty: 1.5, grossKg: 13900, tareKg: 12400, rate: 185, freight: 0, tax: 0, remarks: '', poItemId: line.id
   });
   assert.equal(accepted(DB, 'Emulsifier'), stock, 'not usable while under QC');
 
@@ -134,13 +139,14 @@ test('rejecting keeps stock out: receipts are not added and batches are marked Q
   const pending = DB.qcPendingCounts().total;
   const grn = receipt(DB);
   const batch = pmbBatch(DB);
-  const bit2 = tank(DB, 2);
+  const bitumenTank = tankIdOf(DB, grn);
+  const bitumen = tank(DB, bitumenTank);
   const pmb = tank(DB, 6);
 
   DB.decideQc({ role: 'QC', requestId: grn.qcRequestId, decision: 'Rejected', remarks: 'Penetration 79 dmm, off spec', fileName: 'reject.pdf' });
   DB.decideQc({ role: 'QC', requestId: batch.qcRequestId, decision: 'Rejected', remarks: 'Elastic recovery 58%, below 70%', fileName: 'pmb40.pdf' });
 
-  near(tank(DB, 2), bit2);
+  near(tank(DB, bitumenTank), bitumen);
   near(tank(DB, 6), pmb);
   assert.equal(requestOf(DB, 'purchase', grn.qcRequestId).qc_result, 'Rejected');
   const b = DB.getBatchDetails(batch.batchId).batch;
@@ -166,7 +172,7 @@ test('a submitted batch always goes to QC, whatever status the form sends; draft
   const emulsion = tank(DB, 5);
   const base = {
     line: 'Line 1', grade: 'SS', outputTankId: 5, bitumenTankId: 1, bitumenQty: 2, bitumenTemp: 140, soapPh: 2.4,
-    blendTemp: 0, mixTime: 0, finishedQty: 3, startTime: '', endTime: '', qcStatus: 'Pass', totalCost: 97000,
+    blendTemp: 0, mixTime: 0, containers: [{ capacityKg: 1000, count: 3 }], startTime: '', endTime: '', qcStatus: 'Pass', totalCost: 97000,
     costPerMt: 32333, yieldPct: 98, operatorName: 'R. Sharma', remarks: '', status: 'Done',
     bitumenLotNo: DB.getBatchContext('Line 1').bitumenTankLots[1].lot_no, bitumenRate: 48500, bitumenCost: 97000, items: [{ material: 'Water', qty: 1200, unit: 'L' }]
   };
@@ -185,19 +191,22 @@ test('a submitted batch always goes to QC, whatever status the form sends; draft
 
 test('material waiting for QC holds its tank space, so receipts cannot overbook a tank', async () => {
   const { DB } = await initializedEnv();
-  const before = tank(DB, 2);
-  // Fill tank 2 up to 2 MT below its free space with a receipt that is still under QC.
-  const fillKg = Math.floor((freeIn(DB, 2) - 2) * 1000);
-  const first = receipt(DB, { grossKg: 12400 + fillKg });
-  near(tank(DB, 2), before, 'not stock yet');
-  assert.throws(() => receipt(DB, { grossKg: 27400 }), /only 2\.0 MT free \([\d.]+ MT is held for items waiting for QC\)/);
+  const load = (mt) => ({ grossKg: 12400 + Math.round(mt * 1000) });
+  // Fill both bitumen tanks up to 2 MT below their free space with receipts that are still under QC.
+  const fills = [1, 2].map((id) => ({ id, mt: Math.floor((freeIn(DB, id) - 2) * 1000) / 1000, before: tank(DB, id) })).sort((a, b) => b.mt - a.mt);
+  fills.forEach((f) => { f.grn = receipt(DB, load(f.mt)); });
+  assert.deepEqual(fills.map((f) => tankIdOf(DB, f.grn)), fills.map((f) => f.id));
+  fills.forEach((f) => near(tank(DB, f.id), f.before, 'not stock yet'));
+  assert.throws(() => receipt(DB, load(15)), /^Error: No tank has room for this load\. .+ has only 2\.0 MT free \([\d.]+ MT is held for items waiting for QC\); 15\.00 MT is needed\.$/);
 
   // Rejecting frees the space again; approving turns it into stock.
-  DB.decideQc({ role: 'QC', requestId: first.qcRequestId, decision: 'Rejected', remarks: 'Off spec', fileName: 'a.pdf' });
-  const second = receipt(DB, { grossKg: 12400 + fillKg });
+  const [first] = fills;
+  DB.decideQc({ role: 'QC', requestId: first.grn.qcRequestId, decision: 'Rejected', remarks: 'Off spec', fileName: 'a.pdf' });
+  const second = receipt(DB, load(first.mt));
+  assert.equal(tankIdOf(DB, second), first.id);
   DB.decideQc({ role: 'QC', requestId: second.qcRequestId, decision: 'Approved', remarks: 'OK', fileName: 'b.pdf' });
-  near(tank(DB, 2), before + fillKg / 1000);
-  assert.throws(() => receipt(DB, { grossKg: 27400 }), /only 2\.0 MT free/);
+  near(tank(DB, first.id), first.before + first.mt);
+  assert.throws(() => receipt(DB, load(15)), /only 2\.0 MT free/);
 });
 
 test('a batch waiting for QC holds space in its output tank', async () => {
@@ -205,7 +214,7 @@ test('a batch waiting for QC holds space in its output tank', async () => {
   pmbBatch(DB, 4); // 4 MT more waiting for QC in the PMB tank
   const held = heldIn(DB, 6);
   const free = freeIn(DB, 6);
-  const tooMuch = Math.floor(free) + 1;
+  const tooMuch = Math.ceil(free) + 1;
   assert.throws(() => pmbBatch(DB, tooMuch), new RegExp(`only ${free.toFixed(1).replace('.', '\\.')} MT free \\(${held.toFixed(1).replace('.', '\\.')} MT is held`));
   pmbBatch(DB, Math.floor(free));
 });
@@ -213,10 +222,11 @@ test('a batch waiting for QC holds space in its output tank', async () => {
 test('the database itself refuses decisions from anyone but QC or a manager', async () => {
   const { DB } = await initializedEnv();
   const grn = receipt(DB);
-  for (const role of [undefined, 'Operator', '']) {
+  for (const role of [undefined, 'Operator', 'Gatekeeper', 'Accountant', '']) {
     assert.throws(() => DB.decideQc({ role, requestId: grn.qcRequestId, decision: 'Approved', remarks: 'ok', fileName: 'f.pdf' }), /Only QC staff or a manager/);
   }
   DB.decideQc({ role: 'Manager', requestId: grn.qcRequestId, decision: 'Approved', remarks: 'ok', fileName: 'f.pdf' });
+  DB.decideQc({ role: 'Owner', requestId: receipt(DB).qcRequestId, decision: 'Rejected', remarks: 'ok', fileName: 'f.pdf' });
 });
 
 // A saved database from the old flow: a receipt on "Hold" (no lot yet) and an "In progress" batch whose
@@ -341,24 +351,24 @@ test('an older database without the QC table gets its "Under QC" items back in t
 test('inventory goes up on approval only: pending and rejected receipts stay out', async () => {
   const { DB } = await initializedEnv();
   const bitumen = () => DB.getInventory().materials.find((m) => m.material === 'Bitumen');
-  const tank2 = () => DB.getInventory().tanks.find((t) => t.id === 2);
-  const start = { stock: bitumen().available, qc: bitumen().underQc, tank: tank2().current_mt, held: tank2().under_qc_mt };
+  const total = (field) => DB.getInventory().tanks.filter((t) => t.category === 'bitumen').reduce((s, t) => s + t[field], 0);
+  const start = { stock: bitumen().available, qc: bitumen().underQc, tank: total('current_mt'), held: total('under_qc_mt') };
   const lotOf = (id) => DB.getInventory().lots.find((l) => l.lot_no === requestOf(DB, 'purchase', id).lot_no);
 
   const good = receipt(DB); // 5 MT
   const bad = receipt(DB); // 5 MT
   near(bitumen().available, start.stock, 'pending is not stock');
   near(bitumen().underQc, start.qc + 10);
-  near(tank2().under_qc_mt, start.held + 10);
+  near(total('under_qc_mt'), start.held + 10);
 
   DB.decideQc({ role: 'QC', requestId: bad.qcRequestId, decision: 'Rejected', remarks: 'Off spec', fileName: 'r.pdf' });
   near(bitumen().available, start.stock, 'rejected is not stock');
-  near(tank2().current_mt, start.tank, 'rejected material never enters the tank');
+  near(total('current_mt'), start.tank, 'rejected material never enters the tank');
   assert.equal(lotOf(bad.qcRequestId).qc_status, 'Rejected');
 
   DB.decideQc({ role: 'QC', requestId: good.qcRequestId, decision: 'Approved', remarks: 'In spec', fileName: 'a.pdf' });
   near(bitumen().available, start.stock + 5);
-  near(tank2().current_mt, start.tank + 5);
+  near(total('current_mt'), start.tank + 5);
   near(bitumen().underQc, start.qc);
   assert.equal(lotOf(good.qcRequestId).qc_status, 'Accepted');
 });

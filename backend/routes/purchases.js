@@ -1,22 +1,24 @@
 import express from 'express';
-import { plantStaff } from '../middleware/access.js';
+import { accounts, manager, purchaseStaff, receivingStaff } from '../middleware/access.js';
 import * as boms from '../controllers/boms.js';
 import * as purchaseOrders from '../controllers/purchaseOrders.js';
 import * as receipts from '../controllers/receipts.js';
 
 const router = express.Router();
 
-router.get('/receipts/form', plantStaff, receipts.form);
-router.post('/receipts', plantStaff, receipts.save);
-router.delete('/receipts/drafts/:id', plantStaff, receipts.removeDraft);
+router.get('/receipts/form', receivingStaff, receipts.form);
+router.post('/receipts', receivingStaff, receipts.save);
+router.post('/receipts/:id/reopen', manager, receipts.reopen);
+router.post('/receipts/:id/costs', accounts, receipts.correctCosts);
+router.delete('/receipts/drafts/:id', receivingStaff, receipts.removeDraft);
 
-router.get('/purchase-orders', plantStaff, purchaseOrders.list);
-router.post('/purchase-orders', plantStaff, purchaseOrders.create);
-router.post('/purchase-orders/:id/cancel', plantStaff, purchaseOrders.cancel);
+router.get('/purchase-orders', purchaseStaff, purchaseOrders.list);
+router.post('/purchase-orders', purchaseStaff, purchaseOrders.create);
+router.post('/purchase-orders/:id/cancel', purchaseStaff, purchaseOrders.cancel);
 
-router.get('/boms', plantStaff, boms.list);
-router.post('/boms', plantStaff, boms.save);
-router.post('/boms/plan', plantStaff, boms.plan);
-router.delete('/boms/:id', plantStaff, boms.remove);
+router.get('/boms', purchaseStaff, boms.list);
+router.post('/boms', purchaseStaff, boms.save);
+router.post('/boms/plan', purchaseStaff, boms.plan);
+router.delete('/boms/:id', purchaseStaff, boms.remove);
 
 export default router;

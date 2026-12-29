@@ -1,6 +1,6 @@
 // Product lines, which every sales document has: checking them and taking the goods out of the tanks.
 import { rows, row, run } from '../storage/db.js';
-import { round2, round3 } from './common.js';
+import { LINES, round2, round3 } from './common.js';
 import { CHARGE, isProduct } from './products.js';
 
 export function productsOf(items) {
@@ -33,7 +33,7 @@ export function cleanDocItems(items, { charges = false } = {}) {
   return clean;
 }
 
-// Deliveries, invoices and returns are matched to their order by product, so a product has one rate per document.
+// Invoices and returns are matched to what was delivered by product, so a product has one rate per document.
 export function checkOneRate(items) {
   const rates = {};
   items.forEach((it) => {
@@ -55,7 +55,7 @@ export function applyStockDeduction(items, products) {
   Object.entries(byCategory).forEach(([cat, qty]) => {
     const tank = row('SELECT * FROM tanks WHERE category = ? ORDER BY current_mt DESC LIMIT 1', [cat]);
     if (!tank || tank.current_mt + 1e-9 < qty) {
-      const label = cat === 'finished_pmb' ? 'PMB' : 'emulsion';
+      const label = LINES.find((l) => l.output === cat)?.name || 'goods';
       const waiting = row(
         `SELECT COALESCE(SUM(b.finished_qty_mt), 0) AS q FROM qc_requests q JOIN production_batches b ON b.id = q.ref_id
            JOIN tanks t ON t.id = b.output_tank_id

@@ -59,7 +59,9 @@ export function createSchema() {
       remarks TEXT,
       status TEXT NOT NULL DEFAULT 'Confirmed',
       created_at TEXT NOT NULL,
-      po_item_id INTEGER
+      po_item_id INTEGER,
+      reopened_by TEXT,
+      received_by TEXT
     );
     CREATE TABLE IF NOT EXISTS production_batches (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,7 +85,8 @@ export function createSchema() {
       operator_name TEXT,
       remarks TEXT,
       status TEXT NOT NULL DEFAULT 'Done',
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      reopened_by TEXT
     );
     CREATE TABLE IF NOT EXISTS batch_materials (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,8 +96,16 @@ export function createSchema() {
       qty REAL NOT NULL,
       unit TEXT NOT NULL,
       rate REAL NOT NULL,
-      cost REAL NOT NULL
+      cost REAL NOT NULL,
+      drawn_qty REAL
     );
+    CREATE TABLE IF NOT EXISTS batch_containers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id INTEGER NOT NULL,
+      capacity_kg REAL,
+      count REAL
+    );
+    CREATE INDEX IF NOT EXISTS batch_containers_by_batch ON batch_containers (batch_id);
     CREATE TABLE IF NOT EXISTS daily_metrics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       metric_date TEXT NOT NULL,
@@ -164,7 +175,9 @@ export function createSchema() {
       state TEXT NOT NULL,
       city TEXT,
       terms_days INTEGER NOT NULL DEFAULT 30,
-      phone TEXT
+      phone TEXT,
+      address TEXT,
+      ship_to TEXT
     );
     CREATE TABLE IF NOT EXISTS sales_orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -208,7 +221,9 @@ export function createSchema() {
       dc_id INTEGER,
       quote_id INTEGER,
       subscription_id INTEGER,
-      for_dc_id INTEGER
+      for_dc_id INTEGER,
+      bill_to TEXT,
+      ship_to TEXT
     );
     CREATE TABLE IF NOT EXISTS invoice_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -261,7 +276,9 @@ export function createSchema() {
       status TEXT NOT NULL DEFAULT 'Draft',
       notes TEXT,
       total REAL NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      bill_to TEXT,
+      ship_to TEXT
     );
     CREATE TABLE IF NOT EXISTS dc_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -349,6 +366,7 @@ export function createSchema() {
       decided_at TEXT,
       stock_posted INTEGER NOT NULL DEFAULT 0
     );
+    -- No longer used: diesel is a material now. Kept for the entries in older databases.
     CREATE TABLE IF NOT EXISTS diesel_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       log_date TEXT NOT NULL,
@@ -359,5 +377,13 @@ export function createSchema() {
       created_at TEXT NOT NULL
     );
   `);
+  addColumn('batch_materials', 'drawn_qty', 'REAL'); // exactly what left the lot; qty is rounded for the screen
+  // Taken back from QC to correct it, see models/corrections.js. received_by keeps who received the goods.
+  ['goods_receipts', 'production_batches'].forEach((table) => addColumn(table, 'reopened_by', 'TEXT'));
+  addColumn('goods_receipts', 'received_by', 'TEXT');
   addColumn('invoices', 'for_dc_id', 'INTEGER'); // an extra bill (HCl, water) for the truck of this challan
+  // Bill to and ship to, see models/addresses.js. Older documents are filled in when the database is opened.
+  addColumn('customers', 'address', 'TEXT');
+  ['customers', 'delivery_challans', 'invoices'].forEach((table) => addColumn(table, 'ship_to', 'TEXT'));
+  ['delivery_challans', 'invoices'].forEach((table) => addColumn(table, 'bill_to', 'TEXT'));
 }

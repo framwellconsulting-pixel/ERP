@@ -1,9 +1,9 @@
 /*
- * Sales. Quotes become orders or invoices; orders are shipped on delivery challans or invoiced directly; invoices are
- * paid, returned against and credited. Stock moves when a challan is dispatched or an invoice without a challan is issued.
+ * Sales. Goods leave on a delivery challan, which is then invoiced, or on a direct invoice; invoices are paid,
+ * returned against and credited. Stock moves when a challan is dispatched or an invoice without a challan is issued.
  *   salesLists.jsx    the list behind each tab
  *   salesWindows.jsx  the pop-up windows
- *   SalesForm.jsx     the full-page form for quotes, orders, challans and invoices
+ *   SalesForm.jsx     the full-page form for challans and invoices
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,16 +11,13 @@ import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearch
 import { useApi } from '../api.js';
 import { Loaded, PageHeader, toast } from '../ui.jsx';
 import SalesForm from './SalesForm.jsx';
-import { Challans, Credits, Customers, Invoices, Orders, Payments, Quotes, Returns, Subscriptions, Trucks } from './salesLists.jsx';
-import { CreditNoteWindow, CustomerWindow, InvoiceWindow, ReceivePaymentWindow, SalesReturnWindow, SubscriptionWindow } from './salesWindows.jsx';
+import { Challans, Credits, Customers, Invoices, Payments, Returns, Trucks } from './salesLists.jsx';
+import { CreditNoteWindow, CustomerWindow, InvoiceWindow, ReceivePaymentWindow, SalesReturnWindow } from './salesWindows.jsx';
 import { hasGoods, isOpenInvoice } from './salesParts.jsx';
 
 // "New" opens a form page, or a window when add is given.
 const TABS = {
   customers: { label: 'Customers', newLabel: '+ New customer', List: Customers, add: (s) => <CustomerWindow s={s} onSaved={() => s.done('Customer saved.')} /> },
-  quotes: { label: 'Quotes', newLabel: '+ New quote', List: Quotes },
-  subscriptions: { label: 'Subscriptions', newLabel: '+ New subscription', List: Subscriptions, add: (s) => <SubscriptionWindow s={s} /> },
-  orders: { label: 'Sales Orders', newLabel: '+ New sales order', List: Orders },
   challans: { label: 'Delivery Challans', newLabel: '+ New delivery challan', List: Challans },
   invoices: { label: 'Invoices', newLabel: '+ New invoice', List: Invoices },
   trucks: { label: 'Trucks', newLabel: '+ New delivery challan', List: Trucks, newTab: 'challans' },
@@ -34,19 +31,19 @@ const TABS = {
   },
   credits: { label: 'Credit Notes', newLabel: '+ New credit note', List: Credits, add: (s) => <CreditNoteWindow s={s} /> }
 };
-// Four plain tabs and three with a menu.
+// Plain tabs, and two with a menu.
 const BAR = [
-  ['Customers', ['customers']], ['Quotes', ['quotes']], ['Subscriptions', ['subscriptions']],
-  ['Sales Orders', ['orders', 'challans']], ['Trucks', ['trucks']], ['Invoices', ['invoices', 'returns']], ['Payments', ['payments', 'credits']]
+  ['Customers', ['customers']], ['Delivery Challans', ['challans']],
+  ['Trucks', ['trucks']], ['Invoices', ['invoices', 'returns']], ['Payments', ['payments', 'credits']]
 ];
 
 export default function Sales() {
   const { pathname, search } = useLocation();
   return (
     <Routes>
-      {['quotes', 'orders', 'challans', 'invoices'].map((tab) => <Route key={tab} path={`${tab}/:id`} element={<SalesForm key={pathname + search} tab={tab} />} />)}
+      {['challans', 'invoices'].map((tab) => <Route key={tab} path={`${tab}/:id`} element={<SalesForm key={pathname + search} tab={tab} />} />)}
       <Route path=":tab" element={<SalesTab />} />
-      <Route path="*" element={<Navigate to="/sales/orders" replace />} />
+      <Route path="*" element={<Navigate to="/sales/challans" replace />} />
     </Routes>
   );
 }
@@ -54,7 +51,7 @@ export default function Sales() {
 function SalesTab() {
   const { tab } = useParams();
   const q = useApi('/sales');
-  if (!TABS[tab]) return <Navigate to="/sales/orders" replace />;
+  if (!TABS[tab]) return <Navigate to="/sales/challans" replace />;
   return <Loaded q={q}>{(ctx) => <TabPage key={tab} tab={tab} ctx={ctx} />}</Loaded>;
 }
 
@@ -88,7 +85,7 @@ function TabPage({ tab, ctx }) {
 
   return (
     <>
-      <PageHeader title="Sales" subtitle="Quote, take orders, bill subscriptions, invoice with GST and collect payments.">
+      <PageHeader title="Sales" subtitle="Dispatch on challans, invoice with GST and collect payments.">
         <button type="button" className="btn btn-primary btn-sm" id="sales-new" onClick={addNew}>{newLabel}</button>
       </PageHeader>
       <div className="subtabs" role="tablist">
@@ -96,7 +93,7 @@ function TabPage({ tab, ctx }) {
           ? <MenuTab key={text} label={text} tabs={tabs} active={tab} />
           : <button key={text} type="button" role="tab" data-subtab={tabs[0]} className={`subtab ${tabs[0] === tab ? 'active' : ''}`} aria-selected={tabs[0] === tab} onClick={() => navigate(`/sales/${tabs[0]}`)}>{text}</button>))}
       </div>
-      {['challans', 'returns', 'credits'].includes(tab) && <h3 className="sales-view-title">{label}</h3>}
+      {['returns', 'credits'].includes(tab) && <h3 className="sales-view-title">{label}</h3>}
       <div id="sales-tab-body"><List s={s} params={params} /></div>
       {openWindow}
     </>

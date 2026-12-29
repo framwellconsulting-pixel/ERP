@@ -1,8 +1,9 @@
 import * as qc from '../models/qc.js';
+import { beingCorrected } from '../models/corrections.js';
 import { deleteFile, saveFile, sendFile } from '../storage/files.js';
 import { forRole } from '../views/forRole.js';
 
-export const list = (req, res) => res.json(forRole(req.user, { ...qc.getQcRequests(), counts: qc.qcPendingCounts() }));
+export const list = (req, res) => res.json(forRole(req.user, { ...qc.getQcRequests(), counts: qc.qcPendingCounts(), correcting: beingCorrected() }));
 export const counts = (req, res) => res.json(qc.qcPendingCounts());
 
 export function report(req, res) {

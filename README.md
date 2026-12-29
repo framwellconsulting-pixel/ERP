@@ -1,6 +1,6 @@
 # PetroChem Plant ERP
 
-An ERP for a bitumen plant that makes bitumen emulsion (Line 1) and polymer modified bitumen, PMB (Line 2). It follows material from the supplier's truck to the customer's invoice: purchase, quality check, production, stock, dispatch and payment.
+An ERP for a bitumen plant with three lines: bitumen emulsion (Line 1), polymer modified bitumen, PMB (Line 2) and Polymer Bitumen (Line 3). It follows material from the supplier's truck to the customer's invoice: purchase, quality check, production, stock, dispatch and payment.
 
 ![Overview dashboard](docs/overview.png)
 
@@ -10,13 +10,12 @@ An ERP for a bitumen plant that makes bitumen emulsion (Line 1) and polymer modi
 
 | Page | What you can do |
 |---|---|
-| Overview Dashboard | See stock, production, dispatch, unpaid invoices, diesel and alerts. Build your own dashboards |
-| New Production Batch | Record a batch on either line, with material cost taken from the oldest lots first |
-| Purchases | Receive raw material, keep bills of materials, plan requirements and create purchase orders |
-| QC Dashboard | Approve or reject receipts and batches, with remarks and a report file |
-| Sales | Customers, quotes, subscriptions, orders, delivery challans, GST invoices, returns, payments and credit notes. HCl and water can be billed on an invoice, and Trucks lists every vehicle with its challan, invoices, paid and balance |
-| Diesel | Log the litres received and used. The stock is worked out from the log |
-| Daily Report | One day on one page: production, receipts, trucks, invoices, payments, diesel and tanks. Print it or save it as a PDF |
+| Overview Dashboard | See stock, production, dispatch, unpaid invoices and alerts. Build your own dashboards |
+| New Production Batch | Record a batch on any line. The output is counted in containers × capacity, and the material cost comes from the oldest lots first |
+| Purchases | Receive raw material and diesel, keep bills of materials, plan requirements and create purchase orders |
+| QC Dashboard | Approve or reject receipts and batches, with remarks and a report file. The Manager and the Owner can take an entry back to correct it until QC decides |
+| Sales | Customers, delivery challans, GST invoices, returns, payments and credit notes. Bill to and ship to can differ. HCl, water and items you add yourself can be billed on an invoice, and Trucks lists every vehicle with its challan, invoices, paid and balance |
+| Daily Report | One day on one page: production, receipts, trucks, invoices, payments and tanks. Print it or save it as a PDF |
 
 Stock goes up only after QC approves. Rejected material is never added.
 
@@ -35,11 +34,14 @@ This starts the backend and the frontend together. Open the `Local` address it p
 
 | Role | Email | Pages |
 |---|---|---|
-| Manager | `manager@petrochem.in` | All, including costs and sales |
-| Operator | `operator@petrochem.in` | Overview (no costs or sales), New Production Batch, Purchases, Diesel |
-| QC | `qc@petrochem.in` | QC Dashboard only, without prices |
+| Owner | `owner@petrochem.in` | All, the same as the Manager |
+| Manager / GM | `manager@petrochem.in` | All, including costs and sales |
+| Accountant | `accountant@petrochem.in` | Overview, Purchases, Sales |
+| Supervisor / Operator | `operator@petrochem.in` | Overview (no costs or sales), New Production Batch, Purchases |
+| QC lab operator | `qc@petrochem.in` | QC Dashboard only, without prices |
+| Gatekeeper / Warehouse | `gatekeeper@petrochem.in` | Goods receipt only, without prices |
 
-The server checks these limits too: a QC sign-in is never sent a price, and an operator never a sales figure. **Reset Demo DB** (Manager only) replaces everything with fresh sample data.
+The server checks these limits too: a QC or gatekeeper sign-in is never sent a price, and an operator never a sales figure. **Reset Demo DB** (Manager and Owner) replaces everything with fresh sample data.
 
 ### With real data
 
@@ -49,7 +51,7 @@ npm run add-user -- "Full name" name@example.com Manager
 npm start
 ```
 
-This starts with an empty database in `backend/data/plant/` and no demo accounts. `add-user` prints the new password once. The settings (port, address, data folder) are listed at the top of `backend/config.js`.
+This starts with an empty database in `backend/data/plant/` and no demo accounts. The roles are `Owner`, `Manager`, `Accountant`, `Operator`, `QC` and `Gatekeeper`. `add-user` prints the new password once. The settings (port, address, data folder) are listed at the top of `backend/config.js`.
 
 ## Test
 
@@ -75,21 +77,22 @@ backend/             the server (Express), in MVC layers
   routes/            every address, and who may use it
   controllers/       take a request, call a model, send the answer
   models/            business rules, calculations and SQL, one file per subject
-  views/             what each role gets to see of an answer (no prices for QC and Operator)
+  views/             what each role gets to see of an answer (for example no prices for QC and the gate)
   middleware/        sign-in check, roles, error messages
   storage/           the database, its tables, uploaded files and the demo data
   tests/             checks the rules, sign-in and roles
-shared/              calculations the server and the screens both need (GST, dates, lot numbers)
+shared/              calculations the server and the screens both need (roles, lines, container totals, GST, dates)
 old-app/             the earlier browser-only version
 docs/                QA guide, original plan and wireframes
 ```
 
-A request goes through these layers in order: route → controller → model → controller → view → answer. For example, saving a quote is `routes/sales.js` → `controllers/quotes.js` → `models/quotes.js`.
+A request goes through these layers in order: route → controller → model → controller → view → answer. For example, saving an invoice is `routes/sales.js` → `controllers/invoices.js` → `models/invoices.js`.
 
 `old-app/` stays until the new version is approved. Inside that folder, `npm start` runs it (needs Python 3), `npm test` and `npm run test:browser` check it.
 
 ## Before real use
 
 - Choose the hosting, and set up HTTPS and a daily backup kept somewhere else.
-- Enter the tanks, products, suppliers, customers and opening stock.
+- Enter the tanks, products, suppliers, customers and opening stock. Tanks and products have no screen yet.
+- Replace the placeholder figures of Line 3 and the sample container sizes with the real ones.
 - Decide the open points in section 4 of the [QA guide](docs/QA_GUIDE.md).

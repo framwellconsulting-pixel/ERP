@@ -1,67 +1,89 @@
-// New production batch, for Line 1 (emulsion) and Line 2 (PMB).
+// New production batch, for each of the production lines.
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { MATERIALS, materialInfo } from '../../../shared/plant.js';
+import { LINES, MATERIALS, batchInputKg, lineInfo, materialInfo, readOutput } from '../../../shared/plant.js';
 import { post, url, useAction, useApi } from '../api.js';
-import { formatINR, formatMoney, formatNum, num } from '../format.js';
-import { useSession } from '../session.js';
+import { containersText, exactQty, formatINR, formatMoney, formatMt, formatNum, num } from '../format.js';
+import { isManager, useSession } from '../session.js';
 import { Badge, Field, Loaded, PageHeader, percentOf, toast } from '../ui.jsx';
+import { CorrectionNote, LockedEntry } from './corrections.jsx';
 import { TankBar, isLow } from './plantParts.jsx';
 
-const LINES = {
+const BLEND = {
+  gradeLabel: 'Grade', store: 'polymer', bitumenTemp: 175,
+  inputs: ['Polymer', 'Extender oil', 'Stabiliser'], inputsTitle: 'Polymer & additives', addLabel: 'additive', costLabel: 'Polymer, additives',
+  qcLabel: 'QC (softening pt, elastic recovery)'
+};
+// What the form shows for each line, next to the facts in shared/plant.js.
+const SETUP = {
   'Line 1': {
-    tab: 'Line 1 · Bitumen Emulsion', gradeLabel: 'Emulsion grade', grades: ['RS', 'MS', 'SS'], output: 'finished_emulsion', store: 'chemical', bitumenTemp: 142,
+    gradeLabel: 'Emulsion grade', store: 'chemical', bitumenTemp: 142,
     inputs: ['Water', 'Emulsifier', 'Acid', 'Latex'], inputsTitle: 'Water, emulsifier & chemicals', addLabel: 'chemical', costLabel: 'Water, emulsifier, chemicals',
     qcLabel: 'QC (residue, viscosity, sieve)'
   },
-  'Line 2': {
-    tab: 'Line 2 · PMB', gradeLabel: 'PMB grade', grades: ['PMB 40', 'PMB 70', 'PMB 120'], output: 'finished_pmb', store: 'polymer', bitumenTemp: 175,
-    inputs: ['Polymer', 'Extender oil', 'Stabiliser'], inputsTitle: 'Polymer & additives', addLabel: 'additive', costLabel: 'Polymer, additives',
-    qcLabel: 'QC (softening pt, elastic recovery)'
-  }
+  'Line 2': { ...BLEND, gradeLabel: 'PMB grade' },
+  'Line 3': BLEND
 };
 const ADDITIVES = MATERIALS.filter((m) => m.name !== 'Bitumen');
 const rateText = (rate) => (rate > 0 && rate < 1 ? formatMoney(rate) : formatINR(rate)); // water costs ₹ 0.25 per litre
 
 // The line, and the draft being edited, are kept while the user looks at other pages.
 export default function Production() {
-  const { memory } = useSession();
+  const { user, memory } = useSession();
   const [params] = useSearchParams();
-  if (LINES[params.get('line')]) memory.batch = { line: params.get('line'), draftId: params.get('draft') };
+  if (lineInfo(params.get('line'))) memory.batch = { line: params.get('line'), draftId: params.get('draft') };
   const { line, draftId } = memory.batch || { line: 'Line 1', draftId: null };
   const q = useApi(url('/batches/form', { line, draftId }));
-  return <Loaded q={q}>{(data) => <Batch key={q.version} data={data} line={line} />}</Loaded>;
+  const navigate = useNavigate();
+  const blank = (toLine) => navigate(url('/production', { line: toLine }));
+  return (
+    <Loaded q={q}>
+      {(data) => (
+        <>
+          <PageHeader title="New production batch" subtitle="Fields adapt to the selected production line. Tablet-friendly." />
+          <div className="tab-bar">
+            {LINES.map((l) => <button key={l.id} type="button" className={`tab-btn ${l.id === line ? 'active' : ''}`} data-line={l.id} onClick={() => blank(l.id)}>{l.id} · {l.title}</button>)}
+          </div>
+          {data.grades.length && data.tanks.some((t) => t.category === lineInfo(line).output)
+            ? data.draft?.reopened_by && !isManager(user) ? <LockedEntry draft={data.draft} isBatch onNew={() => blank(line)} /> : <Batch key={q.version} data={data} line={line} blank={blank} />
+            : <div className="card" id="line-not-set-up"><h3 className="card-title">{line} is not set up yet</h3><p className="page-subtitle">It needs a product and a storage tank before a batch can be entered. Ask the person who looks after this ERP to add them.</p></div>}
+        </>
+      )}
+    </Loaded>
+  );
 }
 
-function startForm({ draft, draftMaterials, tanks }, line) {
-  const { bitumenTemp, inputs, output } = LINES[line];
+const NO_CONTAINER = { capacityKg: '', count: '' };
+
+function startForm({ draft, draftMaterials, draftContainers, tanks }, line) {
+  const { bitumenTemp, inputs } = SETUP[line];
   const text = (value) => String(value ?? '');
   const first = (category) => text(tanks.find((t) => t.category === category)?.id);
   const names = draftMaterials.length ? draftMaterials.map((m) => ({ material: m.material, qty: text(m.qty) })) : inputs.map((material) => ({ material, qty: '0' }));
   const rows = names.map((r, i) => ({ ...r, id: i }));
   if (!draft) {
     return {
-      grade: '', outputTankId: first(output), bitumenTankId: first('bitumen'), bitumenQty: '', bitumenTemp: text(bitumenTemp),
-      soapPh: '2.4', blendTemp: '180', mixTime: '90', finishedQty: '', time: '', remarks: '', rows
+      grade: '', outputTankId: first(lineInfo(line).output), bitumenTankId: first('bitumen'), bitumenQty: '', bitumenTemp: text(bitumenTemp),
+      soapPh: '2.4', blendTemp: '180', mixTime: '90', containers: [{ ...NO_CONTAINER, id: 0 }], time: '', remarks: '', rows
     };
   }
   return {
     grade: text(draft.grade), outputTankId: text(draft.output_tank_id), bitumenTankId: text(draft.bitumen_tank_id), bitumenQty: text(draft.bitumen_qty_mt || ''),
     bitumenTemp: text(draft.bitumen_temp_c), soapPh: text(draft.soap_ph), blendTemp: text(draft.blending_temp_c), mixTime: text(draft.mixing_time_min),
-    finishedQty: text(draft.finished_qty_mt || ''), time: [draft.start_time, draft.end_time].filter(Boolean).join(' – '), remarks: text(draft.remarks), rows
+    containers: (draftContainers.length ? draftContainers : [NO_CONTAINER]).map((c, id) => ({ id, capacityKg: text(c.capacityKg), count: text(c.count) })),
+    time: [draft.start_time, draft.end_time].filter(Boolean).join(' – '), remarks: text(draft.remarks), rows
   };
 }
 
-function Batch({ data, line }) {
+function Batch({ data, line, blank }) {
   const navigate = useNavigate();
-  const { tanks, recentEntries, nextBatchNo, fifoRates, bitumenTankLots, draft } = data;
-  const setup = LINES[line];
-  const isEmulsion = line === 'Line 1';
+  const { tanks, grades, containerSizes, recentEntries, nextBatchNo, fifoRates, bitumenTankLots, draft } = data;
+  const setup = SETUP[line];
+  const { name, output, soap } = lineInfo(line);
   const [form, setForm] = useState(() => startForm(data, line));
   const [busy, run] = useAction({ once: true, onError: (err) => toast(`Batch was not saved: ${err.message}`, 'error') });
   const bind = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
   const setRow = (id, change) => setForm({ ...form, rows: form.rows.map((r) => (r.id === id ? { ...r, ...change } : r)) });
-  const blank = (toLine) => navigate(url('/production', { line: toLine }));
 
   // Rates come from the oldest lot in stock. This is a preview: the server takes the lots and works out the cost.
   const lotOf = (material) => {
@@ -74,18 +96,34 @@ function Batch({ data, line }) {
     return { ...r, qty: num(r.qty), typed: r.qty, unit: r.material ? materialInfo(r.material).unit : '', ...lot, cost: num(r.qty) * lot.rate };
   });
   const bitumenQty = num(form.bitumenQty);
-  const finishedQty = num(form.finishedQty);
+  const filled = readOutput(form.containers); // the server works it out again the same way
+  const { finishedQty } = filled;
+  // A draft from before containers were counted has only a quantity.
+  const oldQty = draft && !finishedQty && !readOutput(data.draftContainers).finishedQty ? draft.finished_qty_mt : 0;
+  const setContainers = (containers) => setForm({ ...form, containers });
+  const setContainer = (id, change) => setContainers(form.containers.map((c) => (c.id === id ? { ...c, ...change } : c)));
+  const removeContainer = (id) => setContainers(form.containers.length > 1 ? form.containers.filter((c) => c.id !== id) : [{ ...NO_CONTAINER, id: id + 1 }]);
+  // A size that was tapped goes into the first row that has none. If that size still waits for its count, there is nothing to add.
+  const addContainer = (capacityKg = '') => {
+    if (capacityKg && form.containers.some((c) => num(c.capacityKg) === Number(capacityKg) && !c.count)) return;
+    const blank = capacityKg && form.containers.find((c) => !c.capacityKg);
+    if (blank) setContainer(blank.id, { capacityKg });
+    else setContainers([...form.containers, { capacityKg, count: '', id: Math.max(...form.containers.map((c) => c.id)) + 1 }]);
+  };
   const bitumenCost = bitumenQty * bitumenLot.rate;
-  const additivesCost = items.reduce((s, it) => s + it.cost, 0);
-  const totalCost = bitumenCost + additivesCost;
+  const costSum = (list) => list.reduce((s, it) => s + it.cost, 0);
+  const fuels = items.filter((it) => materialInfo(it.material).fuel);
+  const additivesCost = costSum(items) - costSum(fuels);
+  const totalCost = bitumenCost + costSum(items);
   const costPerMt = finishedQty > 0 ? totalCost / finishedQty : 0;
-  const inputKg = bitumenQty * 1000 + items.reduce((s, it) => s + it.qty, 0);
+  const inputKg = batchInputKg(bitumenQty, items);
   const share = (kg) => (inputKg > 0 ? (kg / inputKg) * 100 : 0);
   const polymerKg = items.filter((it) => it.material === 'Polymer').reduce((s, it) => s + it.qty, 0);
 
   const save = (isSubmit) => run(async () => {
-    if (isSubmit && (!form.grade || bitumenQty <= 0 || finishedQty <= 0)) {
-      toast('Please select a grade and enter Bitumen & Finished quantities > 0.', 'error');
+    const problem = (!form.grade && 'Select a grade.') || (bitumenQty <= 0 && 'Enter the bitumen quantity.') || filled.error;
+    if (isSubmit && problem) {
+      toast(problem, 'error');
       return false;
     }
     const used = items.filter((it) => it.qty > 0);
@@ -96,8 +134,8 @@ function Batch({ data, line }) {
     const [startTime = '', endTime = ''] = form.time.split(/[-–]/).map((s) => s.trim());
     const saved = await post('/batches', {
       isSubmit, draftId: draft?.id ?? null, line, grade: form.grade, outputTankId: Number(form.outputTankId), bitumenTankId: Number(form.bitumenTankId),
-      bitumenQty, bitumenTemp: num(form.bitumenTemp), soapPh: isEmulsion ? num(form.soapPh) : 0, blendTemp: isEmulsion ? 0 : num(form.blendTemp), mixTime: isEmulsion ? 0 : num(form.mixTime),
-      finishedQty, startTime, endTime, remarks: form.remarks.trim(), totalCost, costPerMt, bitumenLotNo: bitumenLot.lotNo, bitumenRate: bitumenLot.rate, bitumenCost,
+      bitumenQty, bitumenTemp: num(form.bitumenTemp), soapPh: soap ? num(form.soapPh) : 0, blendTemp: soap ? 0 : num(form.blendTemp), mixTime: soap ? 0 : num(form.mixTime),
+      containers: form.containers.map(({ capacityKg, count }) => ({ capacityKg, count })), startTime, endTime, remarks: form.remarks.trim(), totalCost, costPerMt, bitumenLotNo: bitumenLot.lotNo, bitumenRate: bitumenLot.rate, bitumenCost,
       items: used.map(({ material, lotNo, qty, unit, rate, cost }) => ({ material, lotNo, qty, unit, rate, cost }))
     });
     toast(isSubmit ? `${saved.batchNo} sent to QC (${saved.qcNo}). Raw material is deducted; finished stock is added once QC approves.` : `${saved.batchNo} saved as draft.`, 'success');
@@ -107,131 +145,149 @@ function Batch({ data, line }) {
   const gap = { marginTop: 12 };
   const tall = { minHeight: 40 };
   return (
-    <>
-      <PageHeader title="New production batch" subtitle="Fields adapt to the selected production line. Tablet-friendly." />
-      <div className="tab-bar">
-        {Object.entries(LINES).map(([id, l]) => <button key={id} type="button" className={`tab-btn ${id === line ? 'active' : ''}`} data-line={id} onClick={() => blank(id)}>{l.tab}</button>)}
-      </div>
-
-      <div className="workspace-split">
-        <div className="card">
-          <form id="batch-form" onSubmit={(e) => { e.preventDefault(); save(true); }}>
-            <div className="form-section">
-              <h3 className="section-title">1. Batch details</h3>
-              <div className="form-grid-3">
-                <Field label="Batch no. (auto)"><input type="text" id="b-no" value={draft ? draft.batch_no : nextBatchNo} readOnly /></Field>
-                <Field label={setup.gradeLabel}><select id="b-grade" required {...bind('grade')}><option value="">Select grade</option>{setup.grades.map((g) => <option key={g}>{g}</option>)}</select></Field>
-                <Field label="Output tank">
-                  <select id="b-out-tank" required {...bind('outputTankId')}>{tanks.filter((t) => t.category === setup.output).map((t) => <option key={t.id} value={t.id}>{t.name} ({Math.round((t.current_mt / t.capacity_mt) * 100)}%)</option>)}</select>
-                </Field>
-              </div>
+    <div className="workspace-split">
+      <div className="card">
+        {draft?.reopened_by && <CorrectionNote draft={draft} isBatch />}
+        {/* No submit button in here: with one, Enter in any field would send a half-entered batch to QC. */}
+        <form id="batch-form" onSubmit={(e) => { e.preventDefault(); save(true); }}>
+          <div className="form-section">
+            <h3 className="section-title">1. Batch details</h3>
+            <div className="form-grid-3">
+              <Field label="Batch no. (auto)"><input type="text" id="b-no" value={draft ? draft.batch_no : nextBatchNo} readOnly /></Field>
+              <Field label={setup.gradeLabel}><select id="b-grade" required {...bind('grade')}><option value="">Select grade</option>{grades.map((g) => <option key={g}>{g}</option>)}</select></Field>
+              <Field label="Output tank">
+                <select id="b-out-tank" required {...bind('outputTankId')}>{tanks.filter((t) => t.category === output).map((t) => <option key={t.id} value={t.id}>{t.name} ({Math.round((t.current_mt / t.capacity_mt) * 100)}%)</option>)}</select>
+              </Field>
             </div>
-
-            <div className="form-section">
-              <h3 className="section-title">2. Raw material used</h3>
-              <div className="form-grid-3">
-                <Field label="Bitumen source tank">
-                  <select id="b-bit-tank" required {...bind('bitumenTankId')}>{tanks.filter((t) => t.category === 'bitumen').map((t) => <option key={t.id} value={t.id}>{t.name} ({formatNum(t.current_mt, 1)} MT)</option>)}</select>
-                </Field>
-                <Field label="Bitumen qty (MT)"><input type="number" step="0.01" min="0" id="b-bit-qty" placeholder="0.00" required {...bind('bitumenQty')} /></Field>
-                <Field label="Bitumen temp (°C)"><input type="number" step="1" id="b-bit-temp" {...bind('bitumenTemp')} /></Field>
-              </div>
-              {isEmulsion ? (
-                <div className="form-grid-3" style={gap}><Field label="Soap solution pH"><input type="number" step="0.1" id="b-soap-ph" {...bind('soapPh')} /></Field></div>
-              ) : (
-                <div className="form-grid-2" style={gap}>
-                  <Field label="Blending temp (°C)"><input type="number" step="1" id="b-blend-temp" {...bind('blendTemp')} /></Field>
-                  <Field label="Mixing time (min)"><input type="number" step="1" id="b-mix-time" {...bind('mixTime')} /></Field>
-                </div>
-              )}
-            </div>
-
-            <div className="form-section">
-              <h3 className="section-title">3. {setup.inputsTitle}</h3>
-              <div className="table-wrap">
-                <table id="inputs-table">
-                  <thead><tr><th>Input</th><th style={{ width: 110 }}>Qty</th><th style={{ width: 70 }}>Unit</th><th>Lot (FIFO)</th><th>Rate (₹)</th><th>Cost (₹)</th></tr></thead>
-                  <tbody id="inputs-tbody">
-                    {items.map((it) => (
-                      <tr key={it.id}>
-                        <td>
-                          <select className="inp-mat" aria-label="Material" style={tall} value={it.material} onChange={(e) => setRow(it.id, { material: e.target.value })}>
-                            <option value="">Choose material</option>
-                            {/* Older drafts may hold a name that is not in the list: keep it visible so it can be corrected. */}
-                            {it.material && !ADDITIVES.some((m) => m.name === it.material) && <option>{it.material}</option>}
-                            {ADDITIVES.map((m) => <option key={m.name}>{m.name}</option>)}
-                          </select>
-                        </td>
-                        <td><input type="number" step="0.01" min="0" className="inp-qty" aria-label="Quantity" style={tall} value={it.typed} onChange={(e) => setRow(it.id, { qty: e.target.value })} /></td>
-                        <td className="inp-unit">{it.unit}</td>
-                        <td><code className="inp-lot">{it.lotNo}</code></td>
-                        <td className="inp-rate">{rateText(it.rate)}</td>
-                        <td className="inp-cost">{formatINR(it.cost)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 8 }}>
-                <button type="button" className="btn btn-outline btn-sm" id="add-chem-btn" onClick={() => setForm({ ...form, rows: [...form.rows, { id: form.rows.length, material: '', qty: '0' }] })}>+ Add {setup.addLabel}</button>
-                <span className="page-subtitle" id="auto-pct-label">{isEmulsion ? `Bitumen % in emulsion: ${share(bitumenQty * 1000).toFixed(1)}%` : `Polymer % in PMB: ${share(polymerKg).toFixed(2)}%`}</span>
-              </div>
-            </div>
-
-            <div className="form-section">
-              <h3 className="section-title">4. Output</h3>
-              <div className="form-grid-3">
-                <Field label="Finished qty (MT)"><input type="number" step="0.01" min="0" id="b-fin-qty" placeholder="0.00" required {...bind('finishedQty')} /></Field>
-                <Field label="Start – End time"><input type="text" id="b-time" placeholder="hh:mm – hh:mm" {...bind('time')} /></Field>
-                <Field label={setup.qcLabel}><input type="text" id="b-qc-note" value="Sent to QC on submit" readOnly /></Field>
-              </div>
-              <Field label="Remarks" style={gap}><textarea id="b-remarks" rows={2} placeholder="Optional shift / process remarks" {...bind('remarks')} /></Field>
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-outline" id="save-draft-btn" data-once disabled={busy} onClick={() => save(false)}>Save draft</button>
-              <button type="submit" className="btn btn-primary" id="submit-batch-btn" disabled={busy}>Submit batch &amp; send to QC</button>
-              {draft && <button type="button" className="btn btn-outline" id="cancel-draft-btn" onClick={() => blank(line)}>New Blank</button>}
-            </div>
-          </form>
-        </div>
-
-        <div className="side-stack">
-          <div className="card">
-            <h3 className="card-title">Live tank levels</h3>
-            {tanks.filter((t) => ['bitumen', setup.store, setup.output].includes(t.category)).map((t) => <TankBar key={t.id} tank={t}>{percentOf(t)}%{isLow(t) && ' · LOW'}</TankBar>)}
           </div>
 
-          <div className="card">
-            <h3 className="card-title">Batch cost (auto)</h3>
-            <div className="cost-row"><span>Bitumen</span><strong id="cost-bitumen">{formatINR(bitumenCost)}</strong></div>
-            <div className="cost-row"><span>{setup.costLabel}</span><strong id="cost-additives">{formatINR(additivesCost)}</strong></div>
-            <div className="cost-row total"><span>Total raw material</span><span id="cost-total">{formatINR(totalCost)}</span></div>
-            <div className="cost-row" style={{ borderBottom: 'none' }}><span>Cost per MT output</span><strong id="cost-per-mt">{formatINR(costPerMt)}</strong></div>
-            <p className="page-subtitle" style={{ marginTop: 8 }}>Rates come automatically from oldest available lots (FIFO).</p>
-            <p className="page-subtitle" style={{ marginTop: 6 }}>On submit, raw material is taken from stock and the batch goes to QC. Finished output is added to the output tank only after QC approves it.</p>
+          <div className="form-section">
+            <h3 className="section-title">2. Raw material used</h3>
+            <div className="form-grid-3">
+              <Field label="Bitumen source tank">
+                <select id="b-bit-tank" required {...bind('bitumenTankId')}>{tanks.filter((t) => t.category === 'bitumen').map((t) => <option key={t.id} value={t.id}>{t.name} ({formatNum(t.current_mt, 1)} MT)</option>)}</select>
+              </Field>
+              <Field label="Bitumen qty (MT)"><input type="number" step="0.01" min="0" id="b-bit-qty" placeholder="0.00" required {...bind('bitumenQty')} /></Field>
+              <Field label="Bitumen temp (°C)"><input type="number" step="1" id="b-bit-temp" {...bind('bitumenTemp')} /></Field>
+            </div>
+            {soap ? (
+              <div className="form-grid-3" style={gap}><Field label="Soap solution pH"><input type="number" step="0.1" id="b-soap-ph" {...bind('soapPh')} /></Field></div>
+            ) : (
+              <div className="form-grid-2" style={gap}>
+                <Field label="Blending temp (°C)"><input type="number" step="1" id="b-blend-temp" {...bind('blendTemp')} /></Field>
+                <Field label="Mixing time (min)"><input type="number" step="1" id="b-mix-time" {...bind('mixTime')} /></Field>
+              </div>
+            )}
           </div>
 
-          <div className="card">
-            <h3 className="card-title">My last entries ({line})</h3>
+          <div className="form-section">
+            <h3 className="section-title">3. {setup.inputsTitle}</h3>
             <div className="table-wrap">
-              <table>
-                <thead><tr><th>Batch</th><th>Grade</th><th>Status</th></tr></thead>
-                <tbody>
-                  {recentEntries.map((b) => (
-                    <tr key={b.id} className="clickable-row" data-draft-id={b.id} data-status={b.status} onClick={() => { if (b.status === 'Draft') navigate(url('/production', { line, draft: b.id })); }}>
-                      <td><strong>{b.batch_no.slice(-6)}</strong></td>
-                      <td>{b.grade || '—'}</td>
-                      <td><Badge tone={{ Done: 'success', Draft: 'neutral', 'QC fail': 'danger' }[b.status] || 'warning'}>{b.status}</Badge></td>
+              <table id="inputs-table">
+                <thead><tr><th>Input</th><th style={{ width: 110 }}>Qty</th><th style={{ width: 70 }}>Unit</th><th>Lot (FIFO)</th><th>Rate (₹)</th><th>Cost (₹)</th></tr></thead>
+                <tbody id="inputs-tbody">
+                  {items.map((it) => (
+                    <tr key={it.id}>
+                      <td>
+                        <select className="inp-mat" aria-label="Material" style={tall} value={it.material} onChange={(e) => setRow(it.id, { material: e.target.value })}>
+                          <option value="">Choose material</option>
+                          {/* Older drafts may hold a name that is not in the list: keep it visible so it can be corrected. */}
+                          {it.material && !ADDITIVES.some((m) => m.name === it.material) && <option>{it.material}</option>}
+                          {ADDITIVES.map((m) => <option key={m.name}>{m.name}</option>)}
+                        </select>
+                      </td>
+                      <td><input type="number" step="0.01" min="0" className="inp-qty" aria-label="Quantity" style={tall} value={it.typed} onChange={(e) => setRow(it.id, { qty: e.target.value })} /></td>
+                      <td className="inp-unit">{it.unit}</td>
+                      <td><code className="inp-lot">{it.lotNo}</code></td>
+                      <td className="inp-rate">{rateText(it.rate)}</td>
+                      <td className="inp-cost">{formatINR(it.cost)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className="page-subtitle" style={{ marginTop: 8 }}>Click a Draft row to resume editing.</p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="btn btn-outline btn-sm" id="add-chem-btn" onClick={() => setForm({ ...form, rows: [...form.rows, { id: form.rows.length, material: '', qty: '0' }] })}>+ Add {setup.addLabel}</button>
+              <span className="page-subtitle" id="auto-pct-label">{soap ? `Bitumen % in emulsion: ${share(bitumenQty * 1000).toFixed(1)}%` : `Polymer % in ${name}: ${share(polymerKg).toFixed(2)}%`}</span>
+            </div>
+            {fuels.length > 0 && <p className="field-hint" id="fuel-note">Diesel is fuel: it counts in the cost, not in the weight or the yield.</p>}
           </div>
+
+          <div className="form-section">
+            <h3 className="section-title">4. Output</h3>
+            <div id="containers">
+              {form.containers.map((c, i) => {
+                const { finishedQty: rowMt } = readOutput([c]);
+                return (
+                  <div key={c.id} className="container-row">
+                    <Field label={i ? 'Capacity (kg)' : 'Container capacity (kg)'}><input type="number" className="ct-capacity" min="0" step="any" inputMode="decimal" value={c.capacityKg} onChange={(e) => setContainer(c.id, { capacityKg: e.target.value })} /></Field>
+                    <span className="ct-sign">×</span>
+                    <Field label="No. of containers"><input type="number" className="ct-count" min="0" step="1" inputMode="numeric" value={c.count} onChange={(e) => setContainer(c.id, { count: e.target.value })} /></Field>
+                    <span className="ct-total">= {formatMt(rowMt)} MT</span>
+                    <button type="button" className="icon-btn danger ct-remove" aria-label={`Remove container row ${i + 1}`} onClick={() => removeContainer(c.id)}>✕</button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="line-buttons">
+              <button type="button" className="btn btn-outline btn-sm" id="add-container-btn" onClick={() => addContainer()}>+ Add container size</button>
+              {containerSizes.length > 0 && <span className="ct-sizes">Used before: {containerSizes.map((size) => <button key={size} type="button" className="chip" data-size={size} onClick={() => addContainer(String(size))}>{exactQty(size, 'kg')}</button>)}</span>}
+            </div>
+            <p className="field-hint">One row for each container size. If the last container is only part filled, give it its own row with the kg in it.</p>
+            {oldQty > 0 && <div className="form-warning" id="old-qty">This draft was saved with {formatMt(oldQty)} MT and no containers. Enter the containers before you submit it.</div>}
+            <div className="form-grid-3" style={gap}>
+              <Field label="Finished qty (MT, auto)"><input type="text" id="b-fin-qty" value={formatMt(finishedQty)} readOnly /></Field>
+              <Field label="Start – End time"><input type="text" id="b-time" placeholder="hh:mm – hh:mm" {...bind('time')} /></Field>
+              <Field label={setup.qcLabel}><input type="text" id="b-qc-note" value="Sent to QC on submit" readOnly /></Field>
+            </div>
+            <Field label="Remarks" style={gap}><textarea id="b-remarks" rows={2} placeholder="Optional shift / process remarks" {...bind('remarks')} /></Field>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-outline" id="save-draft-btn" data-once disabled={busy} onClick={() => save(false)}>Save draft</button>
+            <button type="button" className="btn btn-primary" id="submit-batch-btn" disabled={busy} onClick={(e) => e.currentTarget.form.requestSubmit()}>Submit batch &amp; send to QC</button>
+            {draft && <button type="button" className="btn btn-outline" id="cancel-draft-btn" onClick={() => blank(line)}>New Blank</button>}
+          </div>
+        </form>
+      </div>
+
+      <div className="side-stack">
+        <div className="card">
+          <h3 className="card-title">Live tank levels</h3>
+          {tanks.filter((t) => ['bitumen', setup.store, 'diesel', output].includes(t.category)).map((t) => <TankBar key={t.id} tank={t}>{percentOf(t)}%{isLow(t) && ' · LOW'}</TankBar>)}
+        </div>
+
+        <div className="card">
+          <h3 className="card-title">Batch output and cost (auto)</h3>
+          <div className="cost-row"><span>Output</span><strong id="batch-output" style={{ textAlign: 'right' }}>{formatMt(finishedQty)} MT{filled.containers.length > 0 && <div className="page-subtitle containers-line">{containersText(filled.containers)}</div>}</strong></div>
+          <div className="cost-row"><span>Bitumen</span><strong id="cost-bitumen">{formatINR(bitumenCost)}</strong></div>
+          <div className="cost-row"><span>{setup.costLabel}</span><strong id="cost-additives">{formatINR(additivesCost)}</strong></div>
+          {fuels.length > 0 && <div className="cost-row"><span>Diesel</span><strong id="cost-diesel">{formatINR(costSum(fuels))}</strong></div>}
+          <div className="cost-row total"><span>Total raw material</span><span id="cost-total">{formatINR(totalCost)}</span></div>
+          <div className="cost-row" style={{ borderBottom: 'none' }}><span>Cost per MT output</span><strong id="cost-per-mt">{formatINR(costPerMt)}</strong></div>
+          <p className="page-subtitle" style={{ marginTop: 8 }}>Rates come automatically from oldest available lots (FIFO).</p>
+          <p className="page-subtitle" style={{ marginTop: 6 }}>On submit, raw material is taken from stock and the batch goes to QC. Finished output is added to the output tank only after QC approves it.</p>
+        </div>
+
+        <div className="card">
+          <h3 className="card-title">My last entries ({line})</h3>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Batch</th><th>Grade</th><th>Status</th></tr></thead>
+              <tbody>
+                {recentEntries.map((b) => (
+                  <tr key={b.id} className="clickable-row" data-draft-id={b.id} data-status={b.status} onClick={() => { if (b.status === 'Draft') navigate(url('/production', { line, draft: b.id })); }}>
+                    <td><strong>{b.batch_no.slice(-6)}</strong></td>
+                    <td>{b.grade || '—'}</td>
+                    <td><Badge tone={{ Done: 'success', Draft: 'neutral', 'QC fail': 'danger' }[b.status] || 'warning'}>{b.status === 'Draft' && b.reopened_by ? 'Being corrected' : b.status}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="page-subtitle" style={{ marginTop: 8 }}>Click a Draft row to resume editing.</p>
         </div>
       </div>
-    </>
+    </div>
   );
 }

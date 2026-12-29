@@ -1,21 +1,18 @@
 // Demo data: master records plus a simulated plant history that ends now.
 import { rows, row, run, exec, setSeeding } from './db.js';
 import { createSchema } from './schema.js';
-import { QC_TAG, materialInfo, round2, clockMs, setClock, now, dateOffset } from '../models/common.js';
-import { availableStock, tankSpace, onOrderQty, oldestLot } from '../models/stock.js';
+import { QC_TAG, batchInputKg, lineInfo, materialInfo, round2, clockMs, setClock, now, dateOffset } from '../models/common.js';
+import { availableStock, receivingTank, onOrderQty, oldestLot } from '../models/stock.js';
 import { nextGrnNo, saveReceipt } from '../models/receipts.js';
 import { refreshPoStatus, createPurchaseOrders } from '../models/purchaseOrders.js';
 import { insertBom } from '../models/boms.js';
 import { saveBatch } from '../models/batches.js';
 import { decideQc } from '../models/qc.js';
 import { saveSubscription, setSubscriptionStatus, generateSubscriptionInvoice } from '../models/subscriptions.js';
-import { soRemaining, saveSalesOrder } from '../models/salesOrders.js';
-import { saveQuote, setQuoteStatus, convertQuoteToOrder } from '../models/quotes.js';
 import { saveChallan } from '../models/challans.js';
 import { createSalesReturn } from '../models/salesReturns.js';
 import { createInvoice, issueInvoice, recordPayment } from '../models/invoices.js';
 import { ensureChargeItems, getChargeItems } from '../models/products.js';
-import { saveDiesel } from '../models/diesel.js';
 
 // Nothing below writes stock, QC or money figures directly. The history is replayed through the same
 // functions the screens use (receipt → QC → lot, batch → QC → tank, challan → invoice → payment), with
@@ -35,6 +32,26 @@ export function statValue(key) {
 
 export function setStat(key, value) {
   run('INSERT OR REPLACE INTO summary_stats (key, value) VALUES (?, ?)', [key, value]);
+}
+
+// The third production line: its tank, product and daily target, for a demo that does not have them yet.
+// Each is looked up first, so this can run at every start and changes nothing that is already there.
+export function ensureLine3() {
+  exec(`
+    INSERT INTO tanks (name, category, capacity_mt, current_mt, reorder_pct, unit)
+      SELECT 'Polymer Bitumen storage tank', 'finished_polymer', 60, 0, 15, 'MT' WHERE NOT EXISTS (SELECT 1 FROM tanks WHERE category = 'finished_polymer');
+    INSERT INTO products (code, name, line, grade, tank_category, unit, rate, hsn)
+      SELECT 'PB', 'Polymer Bitumen', 'Line 3', 'Polymer Bitumen', 'finished_polymer', 'MT', 57000, '27150090' WHERE NOT EXISTS (SELECT 1 FROM products WHERE line = 'Line 3');
+    INSERT OR IGNORE INTO summary_stats (key, value) VALUES ('line3_target_mt', ${lineInfo('Line 3').targetMt});
+  `);
+}
+
+// The diesel tank, for a demo that has none yet. Like every tank of diesel it holds thousands of litres: 10 is 10,000 L.
+export function ensureDieselTank() {
+  exec(`
+    INSERT INTO tanks (name, category, capacity_mt, current_mt, reorder_pct, unit)
+      SELECT 'Diesel tank', 'diesel', 10, 0, 15, 'L' WHERE NOT EXISTS (SELECT 1 FROM tanks WHERE category = 'diesel');
+  `);
 }
 
 function seedMasters() {
@@ -62,21 +79,25 @@ function seedMasters() {
       (5, 'PMB-70', 'Polymer Modified Bitumen PMB 70', 'Line 2', 'PMB 70', 'finished_pmb', 'MT', 62000, '27150090'),
       (6, 'PMB-120', 'Polymer Modified Bitumen PMB 120', 'Line 2', 'PMB 120', 'finished_pmb', 'MT', 60500, '27150090');
 
-    INSERT INTO customers (id, name, gstin, state, city, terms_days, phone) VALUES
-      (1, 'Deccan Highways Infra Pvt. Ltd.', '27AABCD1234E1Z5', 'Maharashtra', 'Pune', 30, '+91 20 4000 1100'),
-      (2, 'Sabarmati Roadways Construction', '24AAFCS5678K1Z2', 'Gujarat', 'Ahmedabad', 30, '+91 79 4000 2200'),
-      (3, 'Konkan Expressway Builders LLP', '27AAKFK9012L1Z8', 'Maharashtra', 'Ratnagiri', 45, '+91 2352 400 330'),
-      (4, 'Narmada Infra Projects Ltd.', '23AACCN3456M1Z1', 'Madhya Pradesh', 'Indore', 30, '+91 731 400 4400'),
-      (5, 'Western Ghats Paving Co.', '27AAGFW7890N1Z4', 'Maharashtra', 'Kolhapur', 15, '+91 231 400 5500'),
-      (6, 'Vidarbha Road Projects Pvt. Ltd.', '27AADCV2468P1Z6', 'Maharashtra', 'Nagpur', 30, '+91 712 400 6600'),
-      (7, 'Goa Infra & Paving Works', '30AAHFG1357Q1Z9', 'Goa', 'Margao', 30, '+91 832 400 7700'),
-      (8, 'Malwa Highway Constructions', '23AAECM8642R1Z3', 'Madhya Pradesh', 'Bhopal', 45, '+91 755 400 8800');
+    INSERT INTO customers (id, name, gstin, state, city, terms_days, phone, address) VALUES
+      (1, 'Deccan Highways Infra Pvt. Ltd.', '27AABCD1234E1Z5', 'Maharashtra', 'Pune', 30, '+91 20 4000 1100', '4th Floor, Trade Centre, Senapati Bapat Road'),
+      (2, 'Sabarmati Roadways Construction', '24AAFCS5678K1Z2', 'Gujarat', 'Ahmedabad', 30, '+91 79 4000 2200', 'Plot 18, GIDC Industrial Estate, Vatva'),
+      (3, 'Konkan Expressway Builders LLP', '27AAKFK9012L1Z8', 'Maharashtra', 'Ratnagiri', 45, '+91 2352 400 330', 'Survey No. 112, Nivli Phata, NH-66'),
+      (4, 'Narmada Infra Projects Ltd.', '23AACCN3456M1Z1', 'Madhya Pradesh', 'Indore', 30, '+91 731 400 4400', 'Scheme 54, Vijay Nagar'),
+      (5, 'Western Ghats Paving Co.', '27AAGFW7890N1Z4', 'Maharashtra', 'Kolhapur', 15, '+91 231 400 5500', 'Gat No. 45, Shiroli MIDC'),
+      (6, 'Vidarbha Road Projects Pvt. Ltd.', '27AADCV2468P1Z6', 'Maharashtra', 'Nagpur', 30, '+91 712 400 6600', 'Plot 7, Wardha Road, Khapri'),
+      (7, 'Goa Infra & Paving Works', '30AAHFG1357Q1Z9', 'Goa', 'Margao', 30, '+91 832 400 7700', 'Shop 3, Fatorda Commercial Complex'),
+      (8, 'Malwa Highway Constructions', '23AAECM8642R1Z3', 'Madhya Pradesh', 'Bhopal', 45, '+91 755 400 8800', '12 Zone-II, Maharana Pratap Nagar');
+    UPDATE customers SET ship_to = '{"name":"Konkan Expressway site store","address":"NH-66 camp, Hatkhamba","city":"Ratnagiri","state":"Maharashtra","gstin":""}' WHERE id = 3;
+    UPDATE customers SET ship_to = '{"name":"Sabarmati Roadways, Surat site","address":"Km 214, NH-48, Kamrej","city":"Surat","state":"Gujarat","gstin":""}' WHERE id = 2;
 
     INSERT INTO summary_stats (key, value) VALUES
       ('line1_target_mt', 40),
       ('line2_target_mt', 25),
       ('user_changes', 0);
   `);
+  ensureLine3();
+  ensureDieselTank();
 
   const boms = [
     { name: 'RS-1 rapid setting emulsion', productId: 1, outputQty: 10, description: 'Standard cationic RS-1 recipe for tack coat.', components: [
@@ -91,10 +112,15 @@ function seedMasters() {
       { material: 'Extender oil', qty: 150, scrapPct: 1 }, { material: 'Stabiliser', qty: 20, scrapPct: 0 }] },
     { name: 'PMB 40 high-polymer blend', productId: 4, outputQty: 10, description: 'Higher SBS loading for heavy-traffic corridors.', components: [
       { material: 'Bitumen', qty: 9.4, scrapPct: 0.5 }, { material: 'Polymer', qty: 450, scrapPct: 1.5 },
-      { material: 'Extender oil', qty: 150, scrapPct: 1 }, { material: 'Stabiliser', qty: 25, scrapPct: 0 }] }
+      { material: 'Extender oil', qty: 150, scrapPct: 1 }, { material: 'Stabiliser', qty: 25, scrapPct: 0 }] },
+    { name: 'Polymer Bitumen standard blend', productId: line3Product().id, outputQty: 10, description: 'Light SBS blend for Line 3.', components: [
+      { material: 'Bitumen', qty: 9.75, scrapPct: 0.5 }, { material: 'Polymer', qty: 200, scrapPct: 1.5 },
+      { material: 'Extender oil', qty: 80, scrapPct: 1 }, { material: 'Stabiliser', qty: 15, scrapPct: 0 }] }
   ];
   boms.forEach((bom, i) => insertBom({ ...bom, bomNo: `BOM-${String(i + 1).padStart(5, '0')}`, createdAt: `${dateOffset(-120 + i * 9)} 10:00` }));
 }
+
+const line3Product = () => row("SELECT * FROM products WHERE line = 'Line 3' ORDER BY id LIMIT 1");
 
 // Deterministic random numbers, so the demo (and the tests) get the same plant every time.
 function seededRandom(seed) {
@@ -174,8 +200,7 @@ function simulatePlant() {
   // ----- People
   const STORES = 'P. Gaikwad';
   const QC_STAFF = ['S. Kulkarni', 'S. Kulkarni', 'M. Iyer'];
-  const SALES = 'V. Deshmukh';
-  const OPERATORS = { 'Line 1': ['R. Sharma', 'K. Jadhav'], 'Line 2': ['A. Patel', 'S. Khan'] };
+  const OPERATORS = { 'Line 1': ['R. Sharma', 'K. Jadhav'], 'Line 2': ['A. Patel', 'S. Khan'], 'Line 3': ['V. More'] };
   const DRIVERS = ['S. Jadhav', 'R. Pawar', 'M. Shaikh', 'D. Yadav', 'B. Singh', 'K. Patil', 'A. Gawde', 'N. Chauhan'];
   const letters = () => String.fromCharCode(65 + whole(0, 25)) + String.fromCharCode(65 + whole(0, 25));
   const plate = (prefix) => `${prefix}-${letters()}-${whole(1000, 9999)}`;
@@ -227,9 +252,7 @@ function simulatePlant() {
     const tare = whole(12050, 13300);
     const gross = tare + whole(19600, 24200);
     const netMt = (gross - tare) / 1000;
-    const tank = rows("SELECT * FROM tanks WHERE category = 'bitumen' ORDER BY id")
-      .map((t) => ({ t, free: tankSpace(t).free })).sort((a, b) => b.free - a.free)[0];
-    if (tank.free < netMt) return; // no room: the tanker waits at the gate for another day
+    if (receivingTank('Bitumen').free < netMt) return; // no room: the tanker waits at the gate for another day
     const grnNo = nextGrnNo();
     const challan = `${supplierId === 1 ? 'IOC' : 'BPC'}/${whole(40000, 99999)}`;
     const grade = supplierId === 2 && chance(0.25) ? 'VG-10' : 'VG-30';
@@ -239,8 +262,7 @@ function simulatePlant() {
       challanNo: challan, vehicleNo: plate(supplierId === 1 ? 'GJ-06' : 'MH-43'),
       challanQty: round2(netMt + between(-0.12, 0.15)), grossKg: gross, tareKg: tare, rate: po.rate,
       freight: Math.round(between(15500, 23500) / 100) * 100, tax: Math.round(between(900, 2400) / 10) * 10,
-      grade, tempC: whole(146, 166), certName: `coa_${grade.toLowerCase().replace('-', '')}_${challan.slice(4)}.pdf`,
-      tankId: tank.t.id, remarks: pick(['Seal intact, COA attached', 'Heated line ready for unloading', 'Tanker weighed in and out at gate weighbridge', 'At temperature, no water seen in tanker dip sample']),
+      remarks: pick(['Seal intact, COA attached', 'Heated line ready for unloading', 'Tanker weighed in and out at gate weighbridge', 'At temperature, no water seen in tanker dip sample']),
       receivedBy: STORES, poItemId: po.itemId
     });
     if (reject) tankerRejected = true;
@@ -253,17 +275,17 @@ function simulatePlant() {
 
   // ----- Chemicals and polymer: a PO is raised when stock plus what is on order falls below the reorder point
   const CHEMICALS = [
-    { material: 'Emulsifier', supplierId: 4, q: 4000, rop: 3200, lead: 3, rate: 185, tank: 3, grade: 'Cationic amine', pack: (q) => `${q / 200} drums × 200 kg`,
+    { material: 'Emulsifier', supplierId: 4, q: 4000, rop: 4200, lead: 3, rate: 185, pack: (q) => `${q / 200} drums × 200 kg`,
       qc: () => `Amine value ${whole(232, 246)} mg KOH/g, appearance clear amber, moisture ${between(0.2, 0.6).toFixed(1)}%: matches supplier COA.` },
-    { material: 'Acid', supplierId: 5, q: 2500, rop: 1100, lead: 2, rate: 42, tank: 3, grade: 'HCl 32%', pack: (q) => `${q / 50} carboys × 50 kg`,
+    { material: 'Acid', supplierId: 5, q: 2500, rop: 1500, lead: 2, rate: 42, pack: (q) => `${q / 50} carboys × 50 kg`,
       qc: () => `HCl assay ${between(31.4, 32.6).toFixed(1)}% w/w, iron below 10 ppm: within spec.` },
-    { material: 'Latex', supplierId: 5, q: 1200, rop: 500, lead: 3, rate: 210, tank: 3, grade: 'SBR latex', pack: (q) => `${q / 200} drums × 200 kg`,
+    { material: 'Latex', supplierId: 5, q: 1200, rop: 500, lead: 3, rate: 210, pack: (q) => `${q / 200} drums × 200 kg`,
       qc: () => `Total solids ${between(63.5, 65.5).toFixed(1)}%, pH ${between(9.8, 10.6).toFixed(1)}: within spec.` },
-    { material: 'Extender oil', supplierId: 2, q: 3000, rop: 2200, lead: 3, rate: 95, tank: 3, grade: 'Aromatic', pack: (q) => `${q / 200} drums × 200 kg`,
+    { material: 'Extender oil', supplierId: 2, q: 3000, rop: 2700, lead: 3, rate: 95, pack: (q) => `${q / 200} drums × 200 kg`,
       qc: () => `Flash point ${whole(226, 240)} °C, aromatic content ${whole(74, 81)}%: within spec.` },
-    { material: 'Polymer', supplierId: 3, q: 6000, rop: 5200, lead: 4, rate: 245, tank: 4, grade: 'SBS Linear', pack: (q) => `${q / 25} bags × 25 kg on ${q / 1000} pallets`,
+    { material: 'Polymer', supplierId: 3, q: 6000, rop: 7600, lead: 4, rate: 245, pack: (q) => `${q / 25} bags × 25 kg on ${q / 1000} pallets`,
       qc: () => `SBS linear, styrene ${whole(29, 32)}%, MFI ${between(0.6, 1.1).toFixed(1)} g/10 min: matches supplier COA.` },
-    { material: 'Stabiliser', supplierId: 4, q: 800, rop: 300, lead: 3, rate: 310, tank: 3, grade: 'Sulphur based', pack: (q) => `${q / 25} bags × 25 kg`,
+    { material: 'Stabiliser', supplierId: 4, q: 800, rop: 400, lead: 3, rate: 310, pack: (q) => `${q / 25} bags × 25 kg`,
       qc: () => `Sulphur ${between(98.2, 99.4).toFixed(1)}%, passes 150 µm sieve: within spec.` }
   ];
   let oilRejected = false;
@@ -275,13 +297,11 @@ function simulatePlant() {
     const grnNo = nextGrnNo();
     const tare = whole(6200, 9800);
     const challan = `CH-${whole(20000, 89999)}`;
-    const { code } = materialInfo(c.material);
     const reject = !oilRejected && c.material === 'Extender oil' && day >= -16 && day < -3;
     const saved = saveReceipt({
       isConfirm: true, material: c.material, supplierId: c.supplierId,
       challanNo: challan, vehicleNo: plate(pick(['MH-14', 'MH-12', 'MH-46'])), challanQty: qty / 1000, grossKg: tare + qty, tareKg: tare,
-      rate, freight: Math.round(between(2500, 6500) / 100) * 100, tax: 0, grade: c.grade, tempC: whole(26, 34),
-      certName: `coa_${code.toLowerCase()}_${challan.slice(3)}.pdf`, tankId: c.tank, remarks: `${c.pack(qty)} received for ${c.tank === 3 ? 'chemical' : 'polymer'} store`,
+      rate, freight: Math.round(between(2500, 6500) / 100) * 100, tax: 0, remarks: `${c.pack(qty)} received for ${c.material === 'Polymer' ? 'polymer' : 'chemical'} store`,
       receivedBy: STORES, poItemId
     });
     if (reject) {
@@ -302,7 +322,7 @@ function simulatePlant() {
       const raisedAt = day === FIRST_DAY ? at(day - c.lead, hm(11)) : at(day, hm(9, whole(0, 50)));
       const [po] = withClock(raisedAt, () => createPurchaseOrders([{ material: c.material, qty: c.q, rate, supplierId: c.supplierId }], {
         source: chance(0.5) ? 'BOM plan' : 'Manual', expectedDate: isoOf(at(day + lead, 0)),
-        notes: chance(0.5) ? `Reorder: ${c.material.toLowerCase()} below reorder level` : `Raised from BOM plan for next week's ${c.tank === 4 ? 'PMB' : 'emulsion'} runs`
+        notes: chance(0.5) ? `Reorder: ${c.material.toLowerCase()} below reorder level` : `Raised from BOM plan for next week's ${c.material === 'Polymer' ? 'PMB' : 'emulsion'} runs`
       }));
       const itemId = row('SELECT id FROM po_items WHERE po_id = ?', [po.poId]).id;
       const arrives = day + lead + (lead && chance(0.12) ? 1 : 0); // now and then a day late
@@ -311,35 +331,69 @@ function simulatePlant() {
     });
   }
 
+  // ----- Diesel: 4,000 L when stock plus what is on order falls below 2,500 L. No random numbers here, or the rest of the demo would change.
+  function reorderDiesel(day) {
+    if (availableStock('Diesel') + onOrderQty('Diesel') >= 2500) return;
+    const [qty, supplierId, rate] = [4000, 2, 89.5 + (Math.abs(day) % 4) * 0.35];
+    const arrives = day === FIRST_DAY ? day : day + 2;
+    const [po] = withClock(at(arrives - 2, hm(9, 55)), () => createPurchaseOrders([{ material: 'Diesel', qty, rate, supplierId }],
+      { source: 'Manual', expectedDate: isoOf(at(arrives, 0)), notes: 'Diesel for the hot oil heaters' }));
+    const poItemId = row('SELECT id FROM po_items WHERE po_id = ?', [po.poId]).id;
+    schedule(at(arrives, hm(9, 40)), retrying(() => {
+      const saved = saveReceipt({
+        isConfirm: true, material: 'Diesel', supplierId, challanNo: `BPC/D-${2310 + day}`, vehicleNo: 'MH-43-DT-4410', challanLitres: qty, litres: qty,
+        rate, freight: 0, tax: 0, remarks: 'Dip checked before and after unloading', receivedBy: STORES, poItemId
+      });
+      schedule(later(clockMs, 60), retrying(() => decideQc({
+        role: 'QC', requestId: saved.qcRequestId, decision: 'Approved', remarks: 'Density 0.832 at 15 °C, clear and bright, no water found.',
+        fileName: `qc_${saved.grnNo.toLowerCase()}.pdf`, fileType: 'application/pdf', fileSize: 120 * 1024, decidedBy: QC_STAFF[0]
+      })));
+    }));
+  }
+
   // ----- Production
+  const DIESEL_PER_BATCH = { 'Line 1': 44, 'Line 2': 61, 'Line 3': 57 }; // litres, plus up to 9 more
   const RECIPES = {
     RS: { line: 'Line 1', per: { Water: 571, Emulsifier: 28.6, Acid: 11.9 }, ph: [2.2, 2.5], label: 'RS-1' },
     SS: { line: 'Line 1', per: { Water: 633, Emulsifier: 20, Acid: 8.3 }, ph: [2.0, 2.4], label: 'SS-1' },
     MS: { line: 'Line 1', per: { Water: 508, Emulsifier: 21.5, Acid: 9.2, Latex: 15.4 }, ph: [2.4, 2.8], label: 'MS' },
     'PMB 40': { line: 'Line 2', per: { Polymer: 47.9, 'Extender oil': 16, Stabiliser: 2.66 }, sp: [62, 68], er: [74, 82], pen: [36, 44] },
     'PMB 70': { line: 'Line 2', per: { Polymer: 33.5, 'Extender oil': 15.7, Stabiliser: 2.1 }, sp: [57, 63], er: [66, 75], pen: [58, 72] },
-    'PMB 120': { line: 'Line 2', per: { Polymer: 25, 'Extender oil': 12, Stabiliser: 1.6 }, sp: [52, 56], er: [55, 62], pen: [98, 120] }
+    'PMB 120': { line: 'Line 2', per: { Polymer: 25, 'Extender oil': 12, Stabiliser: 1.6 }, sp: [52, 56], er: [55, 62], pen: [98, 120] },
+    'Polymer Bitumen': { line: 'Line 3', per: { Polymer: 20, 'Extender oil': 8, Stabiliser: 1.5 }, sp: [50, 54], er: [45, 55], pen: [55, 68] }
   };
   // Batches that fail QC: [day, line, shift].
   const FAILS = {
     [`${PROD_FROM + 6}|Line 1|2`]: { grade: 'MS', remark: 'Sieve residue 0.14% (max 0.10%): batch held for re-milling.' },
     '-24|Line 2|1': { grade: 'PMB 40', remark: 'Elastic recovery 61% (min 70%): polymer not fully dispersed, sent back for re-milling.' },
     '-13|Line 1|1': { grade: 'RS', remark: 'Residue on evaporation 57.4% (min 60%): soap phase ratio high, batch to be reworked.' },
+    '-10|Line 3|1': { grade: 'Polymer Bitumen', remark: 'Softening point 46 °C (min 49 °C): polymer dose low, batch to be re-blended.' },
     '-6|Line 2|2': { grade: 'PMB 70', remark: 'Softening point 51 °C (min 55 °C): batch diverted for re-blending.' },
     '-2|Line 1|2': { grade: 'SS', remark: 'Particle charge test negative on 2 of 3 samples: emulsifier dosing off, batch to be reworked.' }
   };
   const BATCH_REMARKS = {
     'Line 1': ['Smooth run', 'Mill gap set to 0.4 mm', 'Soap solution pH re-checked before milling', 'Bitumen line flushed before start', 'Steady run, no stoppages'],
-    'Line 2': ['Smooth run', 'Polymer swelled 40 min before milling', 'Mill outlet held at 182 °C', 'Stabiliser added after milling', 'Steady run, no stoppages']
+    'Line 2': ['Smooth run', 'Polymer swelled 40 min before milling', 'Mill outlet held at 182 °C', 'Stabiliser added after milling', 'Steady run, no stoppages'],
+    'Line 3': ['Smooth run', 'Polymer added in two parts', 'Tank stirred for 30 min after blending', 'Steady run, no stoppages']
   };
   // Submitted (line, shift) → nominal submit time; the shift-2 Line 1 batch today is still running.
-  const SHIFTS = { 'Line 1': [hm(9, 20), hm(17, 20)], 'Line 2': [hm(10, 35), hm(16, 5)] };
+  const SHIFTS = { 'Line 1': [hm(9, 20), hm(17, 20)], 'Line 2': [hm(10, 35), hm(16, 5)], 'Line 3': [hm(12, 50)] };
+
+  const CONTAINER_SIZES = { 'Line 1': [1000, 200], 'Line 2': [200], 'Line 3': [400, 200] };
+  // About 60% goes into the large containers when there are two sizes, and what is left over into one part-filled container.
+  const fill = (kg, sizes) => {
+    const small = sizes.at(-1);
+    const large = sizes.length > 1 ? Math.floor((kg * 0.6) / sizes[0]) : 0;
+    const rest = kg - large * sizes[0];
+    return [[sizes[0], large], [small, Math.floor(rest / small)], [rest % small, 1]]
+      .filter(([capacityKg, count]) => capacityKg && count).map(([capacityKg, count]) => ({ capacityKg, count }));
+  };
 
   function runBatch(day, line, shift, nominal, { draft = false } = {}) {
     const fail = FAILS[`${day}|${line}|${shift}`];
     const grade = fail ? fail.grade : line === 'Line 1'
       ? weighted([['RS', 55], ['SS', 25], ['MS', 20]])
-      : weighted([['PMB 70', 55], ['PMB 40', 37], ['PMB 120', 8]]);
+      : line === 'Line 2' ? weighted([['PMB 70', 55], ['PMB 40', 37], ['PMB 120', 8]]) : 'Polymer Bitumen';
     const recipe = RECIPES[grade];
     const bitTank = rows("SELECT * FROM tanks WHERE category = 'bitumen' ORDER BY current_mt DESC, id")[0];
     const bitQty = round2(line === 'Line 1' ? between(11.6, 13.2) : between(11.0, 12.6));
@@ -352,18 +406,22 @@ function simulatePlant() {
       const rate = lot.landed_rate || materialInfo(material).defaultRate;
       return { material, lotNo: lot.lot_no, qty, unit: isWater ? 'L' : 'kg', rate, cost: round2(qty * rate) };
     });
-    const inputKg = bitQty * 1000 + items.reduce((s, it) => s + it.qty, 0);
+    const inputKg = batchInputKg(bitQty, items);
     const targetYield = fail ? between(95.6, 96.9) : line === 'Line 1' ? between(97.8, 99.3) : between(98.6, 99.6);
-    const finished = draft ? 0 : round2((inputKg * targetYield) / 100000);
+    // Filled in whole 200 kg steps; a failed batch ends with a part-filled container.
+    const filledKg = draft ? 0 : Math.floor((inputKg * targetYield) / 100 / (fail ? 10 : 200)) * (fail ? 10 : 200);
+    const finished = filledKg / 1000;
+    const [diesel, dieselLot] = [DIESEL_PER_BATCH[line] + (Math.abs(day) * 7 + shift * 3) % 10, oldestLot('Diesel')];
+    items.push({ material: 'Diesel', lotNo: dieselLot.lot_no, qty: diesel, unit: 'L', rate: dieselLot.landed_rate, cost: round2(diesel * dieselLot.landed_rate) });
     const duration = line === 'Line 1' ? whole(165, 200) : whole(195, 230);
     const bitumenCost = round2(bitQty * bitLot.landed_rate);
     const totalCost = round2(bitumenCost + items.reduce((s, it) => s + it.cost, 0));
     const isL1 = line === 'Line 1';
     const result = saveBatch({
-      isSubmit: !draft, line, grade, outputTankId: isL1 ? 5 : 6, bitumenTankId: bitTank.id,
+      isSubmit: !draft, line, grade, outputTankId: row('SELECT id FROM tanks WHERE category = ?', [lineInfo(line).output]).id, bitumenTankId: bitTank.id,
       bitumenQty: bitQty, bitumenTemp: isL1 ? whole(135, 145) : whole(170, 180),
       soapPh: isL1 ? round2(between(recipe.ph[0], recipe.ph[1])) : 0, blendTemp: isL1 ? 0 : whole(178, 186),
-      mixTime: isL1 ? 0 : whole(85, 110), finishedQty: finished,
+      mixTime: isL1 ? 0 : whole(85, 110), containers: fill(filledKg, CONTAINER_SIZES[line]),
       startTime: timeOf(later(clockMs, -(duration + 5))), endTime: draft ? '' : timeOf(later(clockMs, -5)),
       totalCost, costPerMt: finished > 0 ? round2(totalCost / finished) : 0,
       operatorName: OPERATORS[line][shift - 1],
@@ -374,20 +432,26 @@ function simulatePlant() {
     const { batchNo } = result;
     const remarks = fail ? fail.remark : isL1
       ? `Residue ${between(60.5, 64.5).toFixed(1)}%, Saybolt viscosity ${whole(22, 48)} s, sieve ${between(0.01, 0.05).toFixed(2)}%: within IS 8887 ${recipe.label} limits.`
-      : `Softening point ${whole(recipe.sp[0], recipe.sp[1])} °C, elastic recovery ${whole(recipe.er[0], recipe.er[1])}%, penetration ${whole(recipe.pen[0], recipe.pen[1])} dmm: within IS 15462 ${grade} limits.`;
+      : `Softening point ${whole(recipe.sp[0], recipe.sp[1])} °C, elastic recovery ${whole(recipe.er[0], recipe.er[1])}%, penetration ${whole(recipe.pen[0], recipe.pen[1])} dmm: within ${line === 'Line 2' ? `IS 15462 ${grade}` : 'plant'} limits.`;
     decideLater(clockMs, day, nominal, isL1 ? whole(100, 160) : whole(130, 200), result.qcRequestId, !fail, remarks, `qc_${batchNo.toLowerCase()}.pdf`);
   }
 
-  // ----- Sales: orders are called off tanker by tanker; each load goes out on a challan and is invoiced
+  // ----- Sales: each load goes out on a challan and is invoiced
   const products = {};
   rows('SELECT * FROM products').forEach((p) => { products[p.id] = p; });
   const customers = {};
   rows('SELECT * FROM customers').forEach((c) => { customers[c.id] = c; });
-  const EMULSION_BUYERS = [[1, 30], [3, 15], [5, 20], [6, 20], [7, 15]];
-  const PMB_BUYERS = [[2, 35], [4, 25], [8, 25], [1, 15]];
+  const polymerBitumen = [[line3Product().id, 100]];
+  // For each kind of tank: who buys, the usual loads in MT, and the working buffer that stays in the tank.
+  const MARKET = {
+    finished_emulsion: { buyers: [[1, 30], [3, 15], [5, 20], [6, 20], [7, 15]], loads: [16, 17, 18, 18, 19, 20], buffer: 22 },
+    finished_pmb: { buyers: [[2, 35], [4, 25], [8, 25], [1, 15]], loads: [10, 12, 12, 14, 15], buffer: 14 },
+    finished_polymer: { buyers: [[2, 30], [4, 35], [6, 35]], loads: [10, 11, 12, 13], buffer: 12 }
+  };
   const GRADES_BOUGHT = {
     finished_emulsion: { 1: [[1, 70], [3, 20], [2, 10]], 3: [[3, 55], [1, 45]], 5: [[2, 50], [1, 50]], 6: [[1, 60], [3, 40]], 7: [[1, 60], [2, 40]] },
-    finished_pmb: { 1: [[5, 100]], 2: [[5, 80], [6, 20]], 4: [[4, 70], [5, 30]], 8: [[4, 55], [5, 45]] }
+    finished_pmb: { 1: [[5, 100]], 2: [[5, 80], [6, 20]], 4: [[4, 70], [5, 30]], 8: [[4, 55], [5, 45]] },
+    finished_polymer: { 2: polymerBitumen, 4: polymerBitumen, 6: polymerBitumen }
   };
   const RATE_FACTOR = { 1: 1, 2: 0.99, 3: 1, 4: 1, 5: 1.005, 6: 0.995, 7: 1.01, 8: 0.99 };
   const PLATES = { 1: 'MH-12', 2: 'GJ-01', 3: 'MH-08', 4: 'MP-09', 5: 'MH-09', 6: 'MH-40', 7: 'GA-08', 8: 'MP-04' };
@@ -417,41 +481,19 @@ function simulatePlant() {
     payOn(invoiceDay + whole(from, to), firstPart);
   }
 
-  function openOrderFor(customerId, productId) {
-    const order = rows("SELECT * FROM sales_orders WHERE customer_id = ? AND status IN ('Confirmed', 'Partially invoiced') ORDER BY id", [customerId])
-      .find((o) => soRemaining(o.id).some((r) => r.productId === productId && r.remaining >= 4));
-    if (!order) return null;
-    const line = soRemaining(order.id).find((r) => r.productId === productId);
-    return { soId: order.id, remaining: line.remaining, rate: line.rate };
-  }
-
-  function dispatchLoad(day, category, inTransitOnly) {
+  function dispatchLoad(day, category) {
     const tank = row('SELECT * FROM tanks WHERE category = ? ORDER BY current_mt DESC LIMIT 1', [category]);
-    const isEmulsion = category === 'finished_emulsion';
-    const load = isEmulsion ? pick([16, 17, 18, 18, 19, 20]) : pick([10, 12, 12, 14, 15]);
-    if (tank.current_mt - load < (isEmulsion ? 22 : 14)) return; // keep a working buffer in the tank
-    const customerId = weighted(isEmulsion ? EMULSION_BUYERS : PMB_BUYERS);
+    const { buyers, loads, buffer } = MARKET[category];
+    const load = pick(loads);
+    if (tank.current_mt - load < buffer) return;
+    const customerId = weighted(buyers);
     const productId = weighted(GRADES_BOUGHT[category][customerId]);
-    let order = openOrderFor(customerId, productId);
-    if (!order) {
-      const orderDay = day - whole(0, 3);
-      const rate = Math.round((products[productId].rate * RATE_FACTOR[customerId]) / 100) * 100;
-      const orderedAt = Math.min(clockMs - 60 * MIN_MS, at(orderDay, hm(10, whole(0, 90))));
-      withClock(orderedAt, () => saveSalesOrder({
-        customerId, orderDate: isoOf(orderedAt), expectedDate: addDays(isoOf(orderedAt), 7), status: 'Confirmed',
-        items: [{ productId, qty: load * pick([2, 3, 3, 4]), rate }], notes: pick(PROJECTS[customerId]), createdBy: SALES
-      }));
-      order = openOrderFor(customerId, productId);
-    }
-    // The last tanker on an order takes whatever is left, so orders close instead of leaving a few MT open.
-    const qty = order.remaining <= load + 4 ? order.remaining : load;
-    if (tank.current_mt < qty) return;
+    const rate = Math.round((products[productId].rate * RATE_FACTOR[customerId]) / 100) * 100;
     const vehicleNo = plate(PLATES[customerId]);
     const dc = saveChallan({
-      customerId, soId: order.soId, dcDate: isoOf(clockMs), vehicleNo, driver: pick(DRIVERS), dispatch: true,
-      items: [{ productId, qty, rate: order.rate }], notes: inTransitOnly ? 'Invoice to follow on delivery' : ''
+      customerId, dcDate: isoOf(clockMs), vehicleNo, driver: pick(DRIVERS), dispatch: true,
+      items: [{ productId, qty: load, rate }], notes: pick(PROJECTS[customerId])
     });
-    if (inTransitOnly) return;
     schedule(later(clockMs, whole(20, 35)), () => {
       const invoiceDate = isoOf(clockMs);
       const inv = createInvoice({
@@ -462,18 +504,22 @@ function simulatePlant() {
   }
 
   // ----- One day at the plant
-  const EMULSION_SLOTS = [hm(7, 30), hm(10, 45), hm(13, 30), hm(16), hm(19, 30)];
-  const PMB_SLOTS = [hm(9, 15), hm(12, 15), hm(15, 15), hm(18, 45)];
+  const TRUCK_SLOTS = {
+    finished_emulsion: [hm(7, 30), hm(10, 45), hm(13, 30), hm(16), hm(19, 30)],
+    finished_pmb: [hm(9, 15), hm(12, 15), hm(15, 15), hm(18, 45)],
+    finished_polymer: [hm(11, 30), hm(17, 45)]
+  };
   const jitter = (m, spread = 15) => m + whole(-spread, spread);
 
   function planDay(day) {
     const iso = isoOf(at(day, 0));
     if (fortnightOf(iso).start === iso || day === FIRST_DAY) openBitumenPos(iso, clockMs);
     reorderChemicals(day);
+    reorderDiesel(day);
 
     let plannedBitumen = 0;
     if (day >= PROD_FROM) {
-      [['Line 1', 1], ['Line 1', 2], ['Line 2', 1], ['Line 2', 2]].forEach(([line, shift]) => {
+      [['Line 1', 1], ['Line 1', 2], ['Line 2', 1], ['Line 2', 2], ['Line 3', 1]].forEach(([line, shift]) => {
         if (line === 'Line 2' && day === -17) return; // Line 2 down for colloid mill maintenance
         if (line === 'Line 1' && shift === 2 && day === -9) return; // pump seal replaced, second shift stopped
         const draft = day === 0 && line === 'Line 1' && shift === 2;
@@ -493,16 +539,14 @@ function simulatePlant() {
 
     if (day >= SALES_FROM) {
       const lastToday = (slots) => slots.filter((m) => day !== 0 || m <= hm(16, 45));
-      const emulsionSlots = lastToday(EMULSION_SLOTS);
-      emulsionSlots.forEach((m, i) => schedule(at(day, jitter(m)),
-        () => dispatchLoad(day, 'finished_emulsion', day === 0 && i === emulsionSlots.length - 1)));
-      lastToday(PMB_SLOTS).forEach((m) => schedule(at(day, jitter(m)), () => dispatchLoad(day, 'finished_pmb', false)));
+      Object.entries(TRUCK_SLOTS).forEach(([category, slots]) => lastToday(slots)
+        .forEach((m) => schedule(at(day, jitter(m)), () => dispatchLoad(day, category))));
     }
   }
 
   for (let day = FIRST_DAY; day <= 0; day += 1) schedule(at(day, hm(4)), () => planDay(day));
 
-  // ----- Subscriptions, quotes, open orders and a sales return
+  // ----- Subscriptions and a sales return
   const subscription = (day, payload, billDays, pausedOn) => schedule(at(day, hm(9)), () => {
     const { subscriptionId } = saveSubscription({ ...payload, startDate: isoOf(clockMs) });
     billDays.forEach((billDay) => schedule(at(billDay, hm(9, 30)), () => {
@@ -520,32 +564,6 @@ function simulatePlant() {
   subscription(-26, { customerId: 1, productId: 1, qty: 20, rate: 38000, frequency: 'Monthly', notes: 'Annual RS-1 contract, 20 MT a month' }, [-26]);
   subscription(-21, { customerId: 3, productId: 2, qty: 8, rate: 39500, frequency: 'Weekly', notes: 'Patching crew, weekly top-up' }, [-21, -14, -7]);
 
-  const quote = (day, minutes, payload, then = []) => schedule(at(day, minutes), () => {
-    const { quoteId } = saveQuote({ ...payload, quoteDate: isoOf(clockMs), expiryDate: addDays(isoOf(clockMs), 15) });
-    then.forEach(([thenDay, thenMinutes, action]) => schedule(at(thenDay, thenMinutes), () => action(quoteId)));
-  });
-  quote(-36, hm(11), { customerId: 3, status: 'Sent', items: [{ productId: 3, qty: 30, rate: 39200 }], notes: 'NH-66 shoulder sealing' }, [
-    [-30, hm(15), (id) => {
-      setQuoteStatus(id, 'Declined');
-      run('UPDATE quotes SET notes = ? WHERE id = ?', ['NH-66 shoulder sealing; lost on price to a local supplier', id]);
-    }]]);
-  quote(-25, hm(12), { customerId: 7, status: 'Sent', items: [{ productId: 2, qty: 10, rate: 39800 }], notes: 'Panaji city roads tack coat' });
-  quote(-22, hm(11, 30), { customerId: 8, status: 'Sent', items: [{ productId: 4, qty: 40, rate: 63200 }], notes: 'Bhopal–Jabalpur NH-45, 40 MT PMB 40' }, [
-    [-20, hm(15), (id) => setQuoteStatus(id, 'Accepted')],
-    [-19, hm(10), (id) => convertQuoteToOrder(id, SALES)]]);
-  quote(-4, hm(16), { customerId: 1, status: 'Sent', items: [{ productId: 5, qty: 30, rate: 62000 }], notes: 'Pune bypass resurfacing, phase 2' });
-  quote(-2, hm(11), { customerId: 2, status: 'Sent', items: [{ productId: 1, qty: 25, rate: 38200 }], notes: 'Volume rate for 25 MT' }, [
-    [-1, hm(16, 30), (id) => setQuoteStatus(id, 'Accepted')]]);
-  quote(0, hm(12, 30), { customerId: 4, status: 'Draft', items: [{ productId: 4, qty: 12, rate: 64000 }, { productId: 6, qty: 8, rate: 60500 }], notes: '' });
-
-  schedule(at(-1, hm(15)), () => saveSalesOrder({
-    customerId: 3, orderDate: isoOf(clockMs), expectedDate: addDays(isoOf(clockMs), 4), status: 'Confirmed', createdBy: SALES,
-    items: [{ productId: 1, qty: 20, rate: 38500 }, { productId: 3, qty: 6, rate: 37800 }], notes: 'Two tankers, staggered delivery'
-  }));
-  schedule(at(0, hm(11)), () => saveSalesOrder({
-    customerId: 4, orderDate: isoOf(clockMs), expectedDate: addDays(isoOf(clockMs), 6), status: 'Draft', createdBy: SALES,
-    items: [{ productId: 5, qty: 10, rate: 62000 }], notes: 'Awaiting customer PO copy'
-  }));
   schedule(at(-8, hm(16)), () => {
     const inv = row(
       `SELECT i.id FROM invoices i JOIN invoice_items it ON it.invoice_id = i.id
@@ -606,19 +624,11 @@ function seedCharges() {
   });
 }
 
-// About 300 L a day, and a 4,000 L tanker every twelve days.
-function seedDiesel() {
-  for (let day = -(DEMO_PRODUCTION_DAYS - 1); day <= 0; day += 1) {
-    const n = day + DEMO_PRODUCTION_DAYS - 1;
-    const enter = (hour, entry) => {
-      if (day < 0) setClock(Math.floor(now().getTime() / DAY_MS) * DAY_MS + day * DAY_MS + hour * 60 * MIN_MS);
-      saveDiesel({ date: dateOffset(0), ...entry });
-      setClock(null);
-    };
-    if (n % 12 === 0) enter(9, { kind: 'Received', litres: 4000, details: `HP Fuels, bill HPF-${2210 + n}`, enteredBy: 'P. Gaikwad' });
-    enter(11, { kind: 'Used', litres: 190 + ((n * 37) % 50), details: 'Hot oil heater', enteredBy: 'A. Patel' });
-    if (n % 3 !== 1) enter(16, { kind: 'Used', litres: 60 + ((n * 23) % 45), details: n % 2 ? 'Wheel loader' : 'Generator', enteredBy: 'A. Patel' });
-  }
+// Today's open work: a truck on the road that is not invoiced yet, and a draft waiting for its tanker.
+function seedOpenChallans() {
+  const load = (customerId, qty, over) => saveChallan({ customerId, dcDate: dateOffset(0), items: [{ productId: 1, qty, rate: 38500 }], ...over });
+  load(3, 8, { vehicleNo: 'MH-08-KE-4127', driver: 'R. Pawar', dispatch: true, notes: 'Invoice to follow on delivery' });
+  load(5, 16, { notes: 'Waiting for the tanker' });
 }
 
 function seedDemo() {
@@ -628,7 +638,7 @@ function seedDemo() {
     ensureChargeItems();
     setStat('seed_skipped', simulatePlant());
     seedCharges();
-    seedDiesel();
+    seedOpenChallans();
   } finally {
     setSeeding(false);
     setClock(null);
@@ -638,9 +648,9 @@ function seedDemo() {
 }
 
 const ALL_TABLES = [
-  'diesel_log', 'qc_requests', 'dashboards', 'subscriptions', 'credit_notes', 'sr_items', 'sales_returns', 'dc_items', 'delivery_challans',
+  'qc_requests', 'dashboards', 'subscriptions', 'credit_notes', 'sr_items', 'sales_returns', 'dc_items', 'delivery_challans',
   'quote_items', 'quotes', 'payments', 'invoice_items', 'invoices', 'so_items', 'sales_orders', 'customers', 'po_items',
-  'purchase_orders', 'bom_components', 'boms', 'products', 'batch_materials', 'production_batches', 'goods_receipts',
+  'purchase_orders', 'bom_components', 'boms', 'products', 'batch_materials', 'batch_containers', 'production_batches', 'goods_receipts',
   'raw_material_lots', 'suppliers', 'tanks', 'daily_metrics', 'summary_stats'
 ];
 

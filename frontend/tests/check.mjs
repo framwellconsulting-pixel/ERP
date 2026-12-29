@@ -23,6 +23,7 @@ const at = (p) => p.ev(`location.pathname + location.search`);
 const noErrors = (p) => assert.deepEqual(p.errors, [], 'console errors');
 const has = (text) => `document.body.innerText.includes(${JSON.stringify(text)})`;
 const saved = async (p, text) => { await p.until(has(text)); await p.settled(); }; // the message at the bottom
+const joined = (text) => text.replace(/(\d) × ([\d,.]+) kg/g, '$1\u00a0×\u00a0$2\u00a0kg'); // "4 × 200 kg" never breaks across lines
 const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-6, `${what}: ${a}, expected ${b}`);
 
 const b = await launch();
@@ -34,24 +35,30 @@ const sales = async (list, test) => (await boss.api('/sales'))[list].filter(test
 
 const latex = (challanNo) => ({
   isConfirm: true, material: 'Latex', supplierId: 5, challanNo, vehicleNo: 'V', challanQty: 0.1, grossKg: 12500, tareKg: 12400,
-  rate: 200, freight: 0, tax: 0, grade: 'Standard', tempC: null, certName: '', tankId: 3, remarks: ''
+  rate: 200, freight: 0, tax: 0, remarks: ''
 });
 async function pmbBatch(remarks) {
   const form = await boss.api('/batches/form?line=Line%202');
   const bitumen = form.tanks.filter((t) => t.category === 'bitumen').sort((x, y) => y.current_mt - x.current_mt)[0];
   return {
     isSubmit: true, line: 'Line 2', grade: 'PMB 40', outputTankId: form.tanks.find((t) => t.category === 'finished_pmb').id, bitumenTankId: bitumen.id, bitumenQty: 1,
-    bitumenTemp: 175, soapPh: 0, blendTemp: 180, mixTime: 90, finishedQty: 0.9, startTime: '', endTime: '', remarks, items: []
+    bitumenTemp: 175, soapPh: 0, blendTemp: 180, mixTime: 90, containers: [{ capacityKg: 180, count: 5 }], startTime: '', endTime: '', remarks, items: []
   };
 }
+
+// The draft receipts are shared, so each check looks at the drafts of its own material.
+const markDraft = (p, material) => p.ev(`(() => { const mine = [...document.querySelectorAll('[data-open-draft]')].filter((x) => x.parentElement.innerText.includes('${material}')); if (mine[0]) mine[0].id = 'mine'; return mine.length; })()`);
+// "Quality & storage" was taken out of the goods receipt, for every role.
+const noQualitySection = async (p, where) => assert.ok(!/quality|storage|grade|viscosity|temperature|certificate|unload/i.test(await p.text(where)), 'no quality and storage details');
+const asked = (p) => p.ev(`performance.getEntriesByType('resource').map((r) => r.name).filter((n) => n.includes('/api/')).join(' ')`);
 
 const checks = {
   async 'Every page opens, on a computer and on a phone'() {
     const p = await b.login('Manager');
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales', 'diesel', 'report']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales', 'report']);
     const pages = [
-      '/overview', '/production?line=Line+1', '/production?line=Line+2', '/purchases/receipts', '/purchases/bom', '/purchases/bom/new', '/purchases/orders', '/qc/purchase', '/qc/production?filter=all', '/inventory', '/diesel', '/report',
-      ...['customers', 'quotes', 'subscriptions', 'orders', 'challans', 'trucks', 'invoices', 'returns', 'payments', 'credits', 'quotes/new', 'orders/new', 'challans/new', 'invoices/new'].map((x) => `/sales/${x}`)
+      '/overview', '/production?line=Line+1', '/production?line=Line+2', '/production?line=Line+3', '/purchases/receipts', '/purchases/bom', '/purchases/bom/new', '/purchases/orders', '/qc/purchase', '/qc/production?filter=all', '/inventory', '/report',
+      ...['customers', 'challans', 'trucks', 'invoices', 'returns', 'payments', 'credits', 'challans/new', 'invoices/new'].map((x) => `/sales/${x}`)
     ];
     for (const [width, height] of [[1360, 900], [390, 844]]) {
       await p.size(width, height);
@@ -84,7 +91,7 @@ const checks = {
     await p.click('[data-demo-role="Operator"]');
     await p.click('#login-form [type=submit]');
     await p.until(`document.querySelector('#quick-receive')`);
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'diesel']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases']);
     assert.ok(!/₹/.test(await p.text(MAIN)), 'nothing left over from the manager');
     await p.ev(`fetch('/api/logout', { method: 'POST' })`); // the session ends while the page is open
     await p.click('[data-page="purchases"]');
@@ -93,36 +100,42 @@ const checks = {
 
   async 'Operator: page access, overview without costs, receipt and batch saved once on a double-click'() {
     const p = await b.login('Operator');
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'diesel']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases']);
     assert.equal(await p.ev(`document.querySelectorAll('#reset-db-btn, .dash-switcher').length`), 0, 'no reset button and no custom dashboards');
     assert.ok(!/₹|cost|invoice|overdue/i.test(await p.text(MAIN)), 'no prices or sales');
-    for (const address of ['/sales/orders', '/qc/purchase', '/inventory', '/report', '/nothing']) {
+    for (const address of ['/sales/challans', '/qc/purchase', '/inventory', '/report', '/nothing']) {
       await p.go(address);
       assert.equal(await at(p), '/overview', `${address} is closed to operators`);
     }
 
-    await p.go('/purchases/receipts');
+    for (const tab of ['bom', 'orders', 'receipts']) {
+      await p.go(`/purchases/${tab}`);
+      assert.equal(await at(p), `/purchases/${tab}`);
+      assert.ok(/₹/.test(await p.text(MAIN)), `prices on ${tab}`);
+    }
+    assert.equal(await p.ev(`document.querySelectorAll('#g-rate, #receipt-costs').length`), 1, 'enters the cost, but does not correct a confirmed one');
     await p.fill('#g-mat', 'Latex');
     for (const [sel, v] of [['#g-challan', 'OP-77'], ['#g-vehicle', 'MH-12-1'], ['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
     assert.equal(await p.ev(`document.querySelector('#g-net-mt').value`), '0.125');
     await p.mouse('#g-draft-btn', 2);
     await saved(p, 'saved as draft');
-    assert.equal(await p.ev(`document.querySelectorAll('[data-open-draft]').length`), 1, 'one draft');
+    assert.equal(await markDraft(p, 'Latex'), 1, 'one draft');
     assert.equal(await p.ev(`document.querySelector('#g-challan').value`), '', 'the form starts again');
-    await p.mouse('[data-open-draft]');
+    await p.mouse('#mine');
     await p.until(`document.querySelector('#g-delete-btn')`);
     assert.equal(await p.ev(`document.querySelector('#g-challan').value`), 'OP-77');
     await p.mouse('#g-confirm-btn', 2);
     await saved(p, 'sent to QC');
     assert.equal((await receiptsOf('OP-77')).length, 1, 'one receipt');
-    assert.equal((await p.api('/receipts/form')).drafts.length, 0);
+    assert.equal((await p.api('/receipts/form')).drafts.filter((d) => d.challan_no === 'OP-77').length, 0);
 
     await p.go('/production?line=Line+1');
     await p.mouse('#submit-batch-btn');
     assert.equal((await batchesOf('op batch')).length, 0);
     await p.fill('#b-grade', 'RS');
     await p.fill('#b-bit-qty', 2);
-    await p.fill('#b-fin-qty', 2.5);
+    await p.fill('.ct-capacity', 500);
+    await p.fill('.ct-count', 5);
     await p.fill('#b-remarks', 'op batch');
     await p.fill('#inputs-tbody tr:first-child .inp-qty', 1500); // water
     const drafts = () => p.ev(`[...document.querySelectorAll('[data-status="Draft"]')].map((row) => row.dataset.draftId)`);
@@ -133,19 +146,126 @@ const checks = {
     assert.equal(added.length, 1, 'one draft batch');
     await p.mouse(`[data-draft-id="${added[0]}"]`);
     await p.until(`document.querySelector('#cancel-draft-btn')`);
-    assert.deepEqual(await p.ev(`['#b-grade', '#b-bit-qty', '#b-fin-qty', '#b-remarks', '.inp-qty'].map((s) => document.querySelector(s).value)`), ['RS', '2', '2.5', 'op batch', '1500']);
+    assert.deepEqual(await p.ev(`['#b-grade', '#b-bit-qty', '#b-fin-qty', '#b-remarks', '.inp-qty'].map((s) => document.querySelector(s).value)`), ['RS', '2', '2.50', 'op batch', '1500']);
     await p.go('/overview');
     assert.ok(/Running/.test(await p.text(MAIN)), 'the line runs while its draft is open');
     await p.go('/production');
     assert.ok(await p.ev(`Boolean(document.querySelector('#cancel-draft-btn'))`), 'the draft is still open after looking at another page');
-    await p.fill('#b-fin-qty', 20);
+    await p.fill('.ct-count', 40);
     await p.mouse('#submit-batch-btn');
     await p.until(has('is more than the raw material used'));
     assert.equal(await p.ev(`document.querySelector('#b-bit-qty').value`), '2', 'a refused save keeps what was typed');
-    await p.fill('#b-fin-qty', 2.5);
+    await p.fill('.ct-count', 5);
     await p.mouse('#submit-batch-btn', 2);
     await saved(p, 'sent to QC');
     assert.equal((await batchesOf('op batch')).length, 1, 'one batch');
+    noErrors(p);
+  },
+
+  async 'Gatekeeper: only the goods receipt, no prices, one receipt on a double-click; the Accountant corrects its cost'() {
+    const [{ poId }] = await boss.api('/purchase-orders', { lines: [{ supplierId: 5, material: 'Latex', qty: 125, rate: 187.5 }] });
+    const poItem = (await boss.api('/purchase-orders')).orders.find((o) => o.id === poId).items[0];
+    const p = await b.login('Gatekeeper');
+    assert.deepEqual(await menu(p), ['purchases']);
+    assert.equal(await at(p), '/purchases/receipts');
+    for (const address of ['/overview', '/production', '/purchases/orders', '/purchases/bom', '/sales', '/qc/purchase', '/diesel', '/report']) {
+      await p.go(address);
+      assert.equal(await at(p), '/purchases/receipts', `${address} is closed to the gate`);
+    }
+    assert.ok(!/purchase-orders|boms|dashboards|overview/.test(await asked(p)), 'asks for nothing it may not have');
+    const noPrices = async () => {
+      assert.equal(await p.ev(`document.querySelectorAll('.subtabs, #g-rate, #receipt-costs, #reset-db-btn').length`), 0, 'no other tabs and no cost');
+      assert.ok(!/₹|landed|freight|undefined|NaN/i.test(await p.text(MAIN)), 'no prices');
+      await noQualitySection(p, MAIN);
+    };
+    await noPrices();
+    await shot(p, 'gate receipt');
+    await p.size(390, 844);
+    await p.go('/purchases/receipts');
+    assert.ok(await p.ev(`document.documentElement.scrollWidth - innerWidth`) <= 0, 'fits a phone');
+    await shot(p, 'gate receipt phone');
+    await p.size(1360, 900);
+
+    await p.fill('#g-mat', 'Acid');
+    for (const [sel, v] of [['#g-challan', 'GATE-77'], ['#g-vehicle', 'MH-12-1'], ['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
+    await p.mouse('#g-draft-btn', 2);
+    await saved(p, 'saved as draft');
+    assert.equal(await markDraft(p, 'Acid'), 1, 'one draft');
+    await p.mouse('#mine');
+    await p.until(`document.querySelector('#g-delete-btn')`);
+    assert.equal(await p.ev(`document.querySelector('#g-challan').value`), 'GATE-77');
+    await noPrices();
+    await p.mouse('#g-confirm-btn', 2);
+    await saved(p, 'sent to QC');
+    const [own, ...more] = await receiptsOf('GATE-77');
+    assert.equal(more.length, 0, 'one receipt');
+    assert.ok(own.landed_cost_per_unit > 0, 'the server filled in the cost');
+
+    await p.fill('#g-po', poItem.id);
+    await noPrices();
+    assert.equal(await p.ev(`document.querySelector('#g-challan-qty').value`), '0.125');
+    await p.fill('#g-challan', 'GATE-PO');
+    await p.fill('#g-vehicle', 'MH-12-2');
+    await p.mouse('#g-confirm-btn');
+    await saved(p, 'sent to QC');
+    const landed = async () => (await receiptsOf('GATE-PO'))[0].landed_cost_per_unit;
+    near(await landed(), 187.5, 'the rate of the PO line');
+    noErrors(p);
+
+    const a = await b.login('Accountant');
+    await a.go('/purchases/receipts');
+    await a.fill('#g-challan', 'half typed');
+    await a.mouse(`[data-edit-cost="${(await receiptsOf('GATE-PO'))[0].ref_id}"]`);
+    await a.until(`document.querySelector('#cost-form')`);
+    await a.fill('#c-rate', 0);
+    await a.press('Save cost', '#cost-form');
+    await a.until(`document.querySelector('#cost-form .form-error')`);
+    await a.fill('#c-rate', 190);
+    await a.fill('#c-freight', 250);
+    await shot(a, 'correct a cost');
+    await a.press('Save cost', '#cost-form', 2);
+    await a.until(NO_MODAL);
+    near(await landed(), 192, 'landed rate');
+    assert.ok(/190\.00/.test(await a.text('#receipt-costs')));
+    assert.equal(await a.ev(`document.querySelector('#g-challan').value`), 'half typed', 'the receipt being typed stays');
+    await shot(a, 'receipts accountant');
+    noErrors(a);
+  },
+
+  async 'Accountant: overview with money, purchases and sales, nothing else'() {
+    const p = await b.login('Accountant');
+    assert.deepEqual(await menu(p), ['overview', 'purchases', 'sales']);
+    const text = await p.text(MAIN);
+    assert.ok(/Unpaid invoices/i.test(text) && /₹/.test(text) && !/undefined|NaN/.test(text));
+    assert.ok(!/dashboards/.test(await asked(p)), 'does not ask for the custom dashboards');
+    assert.equal(await p.ev(`document.querySelectorAll('#reset-db-btn, .dash-switcher, #quick-new-batch').length`), 0, 'no reset, custom dashboards or new batch');
+    assert.equal(await p.ev(`document.querySelectorAll('#quick-receive').length`), 1);
+    await shot(p, 'overview accountant');
+    for (const [address, lands] of [['/purchases/orders'], ['/purchases/bom'], ['/sales/invoices'], ['/sales/invoices/new'], ['/sales/payments'], ['/production', '/overview'], ['/qc/purchase', '/overview'], ['/diesel', '/overview'], ['/report', '/overview'], ['/inventory', '/overview']]) {
+      await p.go(address);
+      assert.equal(await at(p), lands || address);
+      assert.ok(!/undefined|NaN|has a fault|could not be loaded/.test(await p.text(MAIN)), address);
+    }
+    await p.go('/overview');
+    await p.fill('#dash-range-select', '30days');
+    await p.until(`document.querySelector('[data-batch-id]')`);
+    await p.click('[data-batch-id]');
+    await p.until(`document.querySelector('${MODAL}')`);
+    assert.ok(/Cost per MT/i.test(await p.text(MODAL)), 'batch details with costs');
+    noErrors(p);
+  },
+
+  async 'Owner: everything the manager has'() {
+    const p = await b.login('Owner');
+    assert.deepEqual(await menu(p), await menu(boss));
+    assert.equal(await p.ev(`document.querySelectorAll('#reset-db-btn, #dash-new').length`), 2);
+    for (const address of ['/production', '/purchases/bom', '/qc/purchase', '/sales/invoices', '/report', '/inventory']) {
+      await p.go(address);
+      assert.equal(await at(p), address);
+      assert.ok(!/undefined|NaN|has a fault|could not be loaded/.test(await p.text(MAIN)), address);
+    }
+    await p.go('/diesel');
+    assert.equal(await at(p), '/overview', 'the diesel page is gone');
     noErrors(p);
   },
 
@@ -169,6 +289,10 @@ const checks = {
         await p.settled();
         const text = await p.text(MODAL);
         assert.ok(/Net received|Finished qty/i.test(text) && !/₹|cost/i.test(text), 'quantity without price');
+        if (tab === 'purchase') {
+          await noQualitySection(p, MODAL);
+          assert.ok(!/tank/i.test(text), 'no tank');
+        }
         await shot(p, `qc ${tab} ${decision}`);
         await p.click(`[data-qc-decision=${decision}]`);
         await p.until(has('Add QC remarks and a QC report file first'));
@@ -195,6 +319,263 @@ const checks = {
     noErrors(p);
   },
 
+  async 'Output in containers: rows on a computer and a phone, a draft, a bad row, and where the containers are shown'() {
+    const p = await b.login('Operator');
+    await p.go('/production?line=Line+2');
+    const value = () => p.ev(`document.querySelector('#b-fin-qty').value`);
+    const typed = () => p.ev(`[...document.querySelectorAll('.container-row input')].map((x) => x.value).join('|')`);
+    const row = (n, part) => `.container-row:nth-child(${n}) ${part}`;
+    assert.deepEqual([await value(), await typed()], ['0.00', '|']);
+    assert.ok(await p.ev(`document.querySelector('#b-fin-qty').readOnly`));
+    for (const [sel, v] of [['#b-grade', 'PMB 40'], ['#b-bit-qty', 3], ['#b-remarks', 'web containers']]) await p.fill(sel, v);
+
+    await p.size(390, 844);
+    await p.mouse('[data-size="200"]'); // fills the blank row
+    await p.fill(row(1, '.ct-count'), 4);
+    await p.mouse('[data-size="1000"]'); // adds a row
+    await p.mouse('[data-size="1000"]'); // it still waits for its count, so nothing to add
+    assert.equal(await typed(), '200|4|1000|');
+    await p.mouse('#add-container-btn');
+    await p.fill(row(3, '.ct-capacity'), 33.333);
+    await p.fill(row(3, '.ct-count'), 3);
+    assert.deepEqual([await typed(), await value()], ['200|4|1000||33.333|3', '0.90']);
+    assert.ok(await p.ev(`document.documentElement.scrollWidth <= innerWidth`), 'fits the phone');
+    const small = await p.ev(`[...document.querySelectorAll('.container-row input, .container-row button, .ct-sizes button')].filter((x) => x.getBoundingClientRect().height < 32).length`);
+    assert.equal(small, 0, 'easy to tap');
+    await p.ev(`document.querySelector('#containers').scrollIntoView({ block: 'center' })`);
+    await shot(p, 'containers phone');
+    await p.mouse('#submit-batch-btn');
+    await p.until(has('Output row 2: enter the number of containers'));
+    assert.equal((await batchesOf('web containers')).length, 0);
+    await p.size(1360, 900);
+
+    // A draft keeps the half-filled row.
+    await p.mouse('#save-draft-btn');
+    await saved(p, 'saved as draft');
+    const id = (await boss.api('/batches/form?line=Line%202')).recentEntries.filter((x) => x.status === 'Draft').map((x) => x.id).sort((x, y) => y - x)[0];
+    await p.mouse(`[data-draft-id="${id}"]`);
+    await p.until(`document.querySelector('#cancel-draft-btn')`);
+    assert.equal(await typed(), '200|4|1000||33.333|3');
+    await p.mouse(row(3, '.ct-remove'));
+    await p.fill(row(2, '.ct-count'), 2);
+    assert.deepEqual([await typed(), await value()], ['200|4|1000|2', '2.80']);
+    assert.ok((await p.text('#batch-output')).includes(joined('4 × 200 kg + 2 × 1,000 kg')));
+    await p.ev(`document.querySelector('#containers').scrollIntoView({ block: 'center' })`);
+    await shot(p, 'containers');
+    await p.mouse('#submit-batch-btn', 2);
+    await saved(p, 'sent to QC');
+    assert.equal(await typed(), '|', 'a fresh form');
+    await p.mouse(row(1, '.ct-remove'));
+    assert.equal(await typed(), '|', 'one row always stays');
+    const [r, ...more] = await batchesOf('web containers');
+    assert.deepEqual([r.finished_qty_mt, more.length], [2.8, 0]);
+
+    const list = joined('4 × 200 kg + 2 × 1,000 kg');
+    for (const role of ['QC', 'Operator', 'Accountant', 'Manager', 'Owner']) {
+      const q = await b.login(role);
+      if (role === 'QC') {
+        await q.go('/qc/production');
+        assert.ok((await q.text(MAIN)).includes(list), 'QC list');
+        await shot(q, 'containers qc list');
+        await q.click(`[data-qc-open="${r.id}"]`);
+        await q.settled();
+        assert.ok((await q.text(MODAL)).includes(list), 'QC window');
+        await shot(q, 'containers qc window');
+      } else {
+        assert.deepEqual((await q.api(`/batches/${r.ref_id}`)).batch.containers, [{ capacityKg: 200, count: 4 }, { capacityKg: 1000, count: 2 }], role);
+        await q.go('/overview');
+        await q.until(`document.querySelector('[data-batch-id="${r.ref_id}"]')`);
+        await q.click(`[data-batch-id="${r.ref_id}"]`);
+        await q.until(`document.querySelector('#batch-containers')`);
+        assert.ok((await q.text('#batch-containers')).includes(list), `${role} batch window`);
+        if (role === 'Operator') await shot(q, 'containers batch window');
+      }
+      noErrors(q);
+    }
+    const m = await b.login('Manager');
+    await m.go('/report');
+    assert.ok((await m.text('.report-sheet')).includes(list), 'daily report');
+    await shot(m, 'containers report');
+    noErrors(m);
+
+    // An older draft has a quantity and no containers.
+    await p.ev(`{ const real = window.fetch; window.fetch = async (...a) => { const x = await real(...a); if (!String(a[0]).includes('/batches/form') || !String(a[0]).includes('draft')) return x;
+      const data = await x.json(); return new Response(JSON.stringify({ ...data, draft: { ...data.draft, finished_qty_mt: 1.5 }, draftContainers: [] }), { status: 200 }); }; }`);
+    await p.fill('#b-remarks', 'old draft web');
+    await p.mouse('#save-draft-btn');
+    await saved(p, 'saved as draft');
+    const old = (await boss.api('/batches/form?line=Line%202')).recentEntries.filter((x) => x.status === 'Draft').map((x) => x.id).sort((x, y) => y - x)[0];
+    await p.mouse(`[data-draft-id="${old}"]`);
+    await p.until(`document.querySelector('#old-qty')`);
+    assert.ok(/1\.50 MT and no containers/.test(await p.text('#old-qty')));
+    await shot(p, 'containers old draft');
+    await p.fill('.ct-capacity', 200);
+    await p.fill('.ct-count', 2);
+    assert.ok(!(await p.ev(`Boolean(document.querySelector('#old-qty'))`)));
+    noErrors(p);
+  },
+
+  async 'Enter in a field never sends a batch or a receipt to QC; the button does, also from the keyboard'() {
+    const p = await b.login('Operator');
+    const drive = async (address, fields, form, submit, sent, more) => {
+      await p.go(address);
+      for (const [sel, v] of fields) await p.fill(sel, v);
+      const inputs = await p.ev(`[...document.querySelectorAll('${form} input:not([readonly])')].map((x, i) => { x.dataset.n = i; return i; })`);
+      assert.ok(inputs.length > 5);
+      for (const n of inputs) await p.enter(`[data-n="${n}"]`);
+      await p.settled();
+      assert.equal((await sent()).length, 0, `${address}: nothing sent`);
+      await more?.();
+      await p.enter(submit);
+      await saved(p, 'sent to QC');
+      assert.equal((await sent()).length, 1, `${address}: the button sends it once`);
+    };
+    await drive('/production?line=Line+1', [['#b-grade', 'RS'], ['#b-bit-qty', 1], ['.ct-capacity', 200], ['.ct-count', 4], ['#b-remarks', 'enter batch']], '#batch-form', '#submit-batch-btn',
+      async () => (await boss.api('/qc')).production.filter((r) => /^enter batch/.test(r.source_remarks)), async () => {
+        await p.enter('#b-remarks');
+        assert.ok((await p.ev(`document.querySelector('#b-remarks').value`)).includes('\n'), 'Enter in Remarks makes a new line');
+      });
+    await drive('/purchases/receipts', [['#g-mat', 'Latex'], ['#g-challan', 'ENTER-1'], ['#g-vehicle', 'V'], ['#g-challan-qty', 0.01], ['#g-gross', 12410], ['#g-tare', 12400]], '#grn-form', '#g-confirm-btn', () => receiptsOf('ENTER-1'));
+    // The fields that must be filled are still checked.
+    await p.fill('#g-challan', '');
+    await p.mouse('#g-confirm-btn');
+    assert.ok(await p.ev(`document.activeElement.matches('#grn-form :invalid')`), 'the first missing field is shown');
+    noErrors(p);
+  },
+
+  async 'Correcting: the Manager takes a batch and a receipt back from QC, others see it, and it is sent again'() {
+    const o = await b.login('Operator');
+    const body = { ...await pmbBatch('to correct') };
+    const { batchId, batchNo } = await o.api('/batches', body);
+    const { grnId, grnNo } = await o.api('/receipts', latex('FIX-1'));
+    const m = await b.login('Manager');
+    const [request] = await batchesOf('to correct');
+    for (const role of ['QC', 'Operator']) {
+      const q = role === 'QC' ? await b.login(role) : o;
+      await q.go(role === 'QC' ? '/qc/production' : '/overview');
+      await q.click(role === 'QC' ? `[data-qc-open="${request.id}"]` : `[data-batch-id="${batchId}"]`);
+      await q.settled();
+      assert.ok(!(await q.ev(`Boolean(document.querySelector('#edit-entry'))`)), `${role} has no Edit`);
+      await q.click('[aria-label=Close]');
+    }
+    const oldPage = await b.login('QC');
+    await oldPage.go('/qc/production');
+    await oldPage.click(`[data-qc-open="${request.id}"]`);
+    await oldPage.settled();
+
+    await m.go('/qc/production');
+    await m.click(`[data-qc-open="${request.id}"]`);
+    await m.settled();
+    await shot(m, 'correct edit button');
+    await m.mouse('#edit-entry', 2);
+    await m.until(`location.pathname === '/production' && document.querySelector('#correction-note')`);
+    await m.settled();
+    assert.ok(m.dialogs.some((d) => d.includes(`Edit ${batchNo}?`) && d.includes('raw material goes back to the tanks')), 'it says what will happen');
+    assert.deepEqual(await m.ev(`['#b-no', '#b-grade', '#b-bit-qty', '#b-fin-qty', '.ct-capacity', '.ct-count'].map((s) => document.querySelector(s).value)`), [batchNo, 'PMB 40', '1', '0.90', '180', '5']);
+    await shot(m, 'correct batch form');
+
+    // QC still had the window open.
+    await oldPage.fill('#qc-remarks', 'ok');
+    await oldPage.upload('#qc-file', report);
+    await oldPage.mouse('[data-qc-decision="Approved"]');
+    await oldPage.until(has('taken back to correct it'));
+
+    // Left as a draft, it stays easy to find, and the Operator cannot open it.
+    await m.fill('.ct-count', 4);
+    await m.mouse('#save-draft-btn');
+    await saved(m, 'saved as draft');
+    await m.go('/overview?d=overview');
+    assert.ok((await m.text(MAIN)).includes('Being corrected') && (await m.text(MAIN)).includes(batchNo), 'an alert');
+    await o.go('/production?line=Line+2');
+    assert.ok((await o.text(`[data-draft-id="${batchId}"]`)).includes('Being corrected'));
+    await o.mouse(`[data-draft-id="${batchId}"]`);
+    await o.until(`document.querySelector('#locked-entry')`);
+    assert.ok(!(await o.ev(`Boolean(document.querySelector('#batch-form'))`)));
+    await shot(o, 'correct locked');
+    await o.press('New batch', '#locked-entry');
+    await o.until(`document.querySelector('#batch-form')`);
+    await m.go('/report');
+    assert.ok((await m.text('.report-sheet')).includes('because it is being corrected'));
+    await m.size(390, 844);
+    await m.go('/qc/production');
+    assert.ok(await m.ev(`document.documentElement.scrollWidth <= innerWidth`), 'fits the phone');
+    await shot(m, 'correct list phone');
+    await m.mouse(`[data-correct="${batchId}"]`);
+    await m.until(`document.querySelector('#correction-note')`);
+    await m.settled();
+    await m.size(1360, 900);
+    await m.mouse('#submit-batch-btn', 2);
+    await saved(m, 'sent to QC');
+    const [r, ...more] = await batchesOf('to correct');
+    assert.deepEqual([r.batch_no, r.finished_qty_mt, r.requested_by, r.reopened_by, more.length], [batchNo, 0.72, 'R. Sharma', 'V. Deshmukh', 0]);
+
+    // The receipt, by the Owner: corrected, then another one deleted.
+    const w = await b.login('Owner');
+    const edit = async (challan) => {
+      const [g] = await receiptsOf(challan);
+      await w.go('/qc/purchase');
+      await w.click(`[data-qc-open="${g.id}"]`);
+      await w.settled();
+      await w.mouse('#edit-entry');
+      await w.until(`location.pathname === '/purchases/receipts' && document.querySelector('#correction-note')`);
+      await w.settled();
+    };
+    const [{ lot_no: lotNo }] = await receiptsOf('FIX-1');
+    await edit('FIX-1');
+    assert.ok(await w.ev(`[...document.querySelectorAll('#grn-form input')].some((x) => x.value === '${lotNo}')`), 'the same lot number');
+    assert.equal(await w.ev(`document.querySelector('#g-rate').value`), '200');
+    await shot(w, 'correct receipt form');
+    const gate = await b.login('Gatekeeper');
+    await gate.go('/purchases/receipts');
+    assert.ok(/being corrected by/.test(await gate.text(MAIN)) && !(await gate.ev(`Boolean(document.querySelector('[data-open-draft="${grnId}"]'))`)));
+    await gate.go(`/purchases/receipts?draft=${grnId}`);
+    await gate.until(`document.querySelector('#locked-entry')`);
+    await w.fill('#g-gross', 12600);
+    await w.mouse('#g-confirm-btn', 2);
+    await saved(w, 'sent to QC');
+    const [g, ...others] = await receiptsOf('FIX-1');
+    assert.deepEqual([g.grn_no, g.lot_no, g.qty, others.length], [grnNo, lotNo, 200, 0]);
+    await o.api('/receipts', latex('FIX-2'));
+    await edit('FIX-2');
+    await w.mouse('#g-delete-btn');
+    await saved(w, 'deleted');
+    assert.equal((await receiptsOf('FIX-2')).length, 0);
+    [o, m, w, gate].forEach(noErrors);
+  },
+
+  async 'Line 3: a batch from the form to QC, on the overview, and a line that is not set up'() {
+    const p = await b.login('Operator');
+    await p.go('/overview');
+    const cards = await p.ev(`[...document.querySelectorAll('.line-card-header')].map((x) => x.innerText)`);
+    assert.ok(cards.length === 3 && /Line 3 · Polymer Bitumen/.test(cards[2]), String(cards));
+    await p.go('/production');
+    await p.click('[data-line="Line 3"]');
+    await p.until(`document.querySelector('[data-line="Line 3"].active') && document.querySelector('#b-grade')`);
+    await p.settled();
+    assert.deepEqual(await p.ev(`[...document.querySelector('#b-grade').options].map((o) => o.text)`), ['Select grade', 'Polymer Bitumen']);
+    assert.ok(/^Polymer Bitumen storage tank/.test(await p.ev(`document.querySelector('#b-out-tank').selectedOptions[0].text`)));
+    for (const [sel, v] of [['#b-grade', 'Polymer Bitumen'], ['#b-bit-qty', 1], ['.ct-capacity', 180], ['.ct-count', 5], ['#b-remarks', 'line 3 web']]) await p.fill(sel, v);
+    await p.mouse('#submit-batch-btn', 2);
+    await saved(p, 'sent to QC');
+    const [r, ...more] = await batchesOf('line 3 web');
+    assert.deepEqual([r.line, r.tank_name, more.length], ['Line 3', 'Polymer Bitumen storage tank', 0]);
+    await boss.go('/qc/production');
+    await boss.click(`[data-qc-open="${r.id}"]`);
+    await boss.settled();
+    assert.ok(/Polymer Bitumen · Polymer Bitumen/.test(await boss.text(MODAL)) && /Blending temp/i.test(await boss.text(MODAL)) && !/PMB|Soap/.test(await boss.text(MODAL)));
+    await shot(boss, 'qc line 3');
+    await boss.click('[aria-label=Close]');
+
+    // A plant without a product for the line sees why it cannot enter a batch.
+    await p.ev(`{ const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (!String(a[0]).includes('/batches/form')) return r;
+      const data = await r.json(); return new Response(JSON.stringify({ ...data, grades: [] }), { status: 200 }); }; }`);
+    await p.click('[data-line="Line 2"]');
+    await p.until(`document.querySelector('#line-not-set-up')`);
+    assert.ok(/Line 2 is not set up yet/.test(await p.text(MAIN)) && !(await p.ev(`Boolean(document.querySelector('#batch-form'))`)));
+    await shot(p, 'line not set up');
+    noErrors(p);
+  },
+
   async 'Purchases: orders, planner, receiving against an order, bills of materials'() {
     const p = await b.login('Manager');
     const orders = async (notes) => (await boss.api('/purchase-orders')).orders.filter((o) => o.notes === notes);
@@ -212,9 +593,9 @@ const checks = {
     assert.equal(await p.ev(`document.querySelector('#g-remarks').value`), `Against ${po.po_no}`);
     await p.fill('#g-challan', 'PO-1');
     await p.fill('#g-vehicle', 'MH-1');
-    await p.ev(`{ const s = document.querySelector('#g-tank'); window.tankIds = [...s.options].map((o) => o.value); }`);
-    const roomy = (await boss.api('/inventory')).tanks.filter((t) => t.category === 'bitumen').sort((x, y) => (y.capacity_mt - y.current_mt - y.under_qc_mt) - (x.capacity_mt - x.current_mt - x.under_qc_mt))[0];
-    await p.fill('#g-tank', roomy.id);
+    const { receivingTanks } = await boss.api('/receipts/form');
+    assert.ok((await p.text('#stock-preview-box')).includes(receivingTanks.Bitumen.name), 'the preview names the tank');
+    await noQualitySection(p, MAIN);
     await p.mouse('#g-confirm-btn', 2);
     await saved(p, 'sent to QC');
     const [receipt] = await receiptsOf('PO-1');
@@ -267,33 +648,43 @@ const checks = {
     noErrors(p);
   },
 
-  async 'Sales: order, challan, invoice, payment, return and credit, each saved once'() {
+  async 'Sales: challan, invoice, payment, return and credit, each saved once'() {
     const p = await b.login('Manager');
     const NOTE = 'web check chain';
     const mine = async (list) => sales(list, (d) => d.notes === NOTE);
 
-    await p.go('/sales/orders/new');
-    await p.press('Save & confirm', '#doc-form');
+    for (const old of ['/sales', '/sales/orders', '/sales/quotes', '/sales/orders/5', '/sales/quotes/new']) {
+      await p.go(old);
+      assert.equal(await at(p), '/sales/challans', `${old} was removed`);
+    }
+    assert.ok(!/quote|sales order/i.test(await p.text(MAIN)), 'no quotes or sales orders');
+    await p.go('/sales/challans/new?so=5'); // an old link: the order in it is ignored
+    await p.press('Save & dispatch', '#doc-form');
     await p.until(`document.querySelector('#d-error')`); // no quantity yet
     await p.click('#d-new-cust');
-    await p.fill('#c-name', 'Web Check Roads');
-    await p.fill('#c-state', 'Gujarat');
+    await p.fill('#cust-form #bill-name', 'Web Check Roads');
+    await p.fill('#cust-form #bill-state', 'Gujarat');
     await p.press('Save customer', MODAL, 2);
     await saved(p, 'Customer saved.');
     assert.equal(await p.ev(`document.querySelector('#d-customer').selectedOptions[0].textContent`), 'Web Check Roads', 'the new customer is chosen');
     assert.ok(/IGST 18%/.test(await p.text('#d-totals')));
     await p.fill('.dl-qty', 1.125);
     await p.fill('#d-notes', NOTE);
-    await p.press('Save & confirm', '#doc-form', 2);
-    await saved(p, 'confirmed.');
-    const [so, ...moreOrders] = await mine('orders');
-    assert.equal(moreOrders.length, 0);
-    assert.equal(so.items[0].qty, 1.125);
-
-    await p.go(`/sales/challans/new?so=${so.id}`);
+    await p.fill('#d-vehicle', 'ENTER-1');
+    const enterEverywhere = async () => {
+      const inputs = await p.ev(`[...document.querySelectorAll('#doc-form input:not([readonly]):not([type=checkbox])')].map((x, i) => { x.dataset.n = i; return i; })`);
+      assert.ok(inputs.length > 1);
+      for (const n of inputs) await p.enter(`[data-n="${n}"]`);
+      await p.settled();
+    };
+    await enterEverywhere();
+    assert.equal((await mine('challans')).length, 0, 'Enter in a field does not dispatch');
+    await p.fill('#d-vehicle', '');
     await p.mouse('#d-draft', 2); // no vehicle yet
     await saved(p, 'saved as draft.');
-    const [dc] = await mine('challans');
+    const [dc, ...moreChallans] = await mine('challans');
+    assert.equal(moreChallans.length, 0, 'one challan');
+    assert.equal(dc.items[0].qty, 1.125);
     await p.ev(`[...document.querySelectorAll('tbody tr')].find((r) => r.innerText.includes('${dc.dc_no}')).id = 'mine'`);
     await p.press('Dispatch', '#mine');
     await p.until(`document.querySelector('#veh-no')`);
@@ -305,10 +696,10 @@ const checks = {
     await saved(p, 'dispatched (stock deducted)');
     near(await emulsion(), before - 1.125, 'stock after dispatch');
 
-    await p.go(`/sales/orders/${so.id}`);
-    assert.ok(/Edit SO-/.test(await p.text(MAIN)));
     await p.go(`/sales/invoices/new?dc=${dc.id}`);
     assert.ok(await p.ev(`document.querySelector('.dl-qty').readOnly && document.querySelector('#d-customer').disabled`), 'what was dispatched cannot be changed');
+    await enterEverywhere();
+    assert.equal((await mine('invoices')).length, 0, 'Enter in a field does not issue an invoice');
     await p.press('Save & issue invoice', '#doc-form', 2);
     await p.until(`document.querySelector('.invoice-sheet')`);
     await shot(p, 'invoice');
@@ -324,7 +715,7 @@ const checks = {
     await p.press('Save payment', MODAL, 2);
     await saved(p, 'Payment recorded');
     near((await invoice()).amount_paid, 1000, 'paid once');
-    assert.ok(await p.ev(NO_MODAL), 'the invoice does not open again by itself');
+    assert.equal(await p.ev(`document.querySelector('${MODAL}')?.innerText || ''`), '', 'the invoice does not open again by itself');
     await p.click(`[data-inv-view="${inv.id}"]`);
     await p.until(`document.querySelector('#iv-return')`);
     await p.click('#iv-return');
@@ -365,73 +756,115 @@ const checks = {
     noErrors(p);
   },
 
-  async 'Sales: quotes, subscriptions, credit notes, draft invoices and cancelling'() {
+  async 'Bill to and ship to: customer, challan, draft invoice and the printed page'() {
+    const p = await b.login('Accountant');
+    const NAME = 'Shree Siddhivinayak National Highway Infrastructure Construction and Toll Operations Private Limited';
+    const LONG = `Gat No. 1184/2/B, Behind Laxminarayan Weighbridge, Pune-Bengaluru National Highway 48, Village Khed Shivapur, Taluka Haveli, District Pune ${'x'.repeat(70)} 412205`;
+    const fits = async (what) => {
+      const over = await p.ev(`(() => { const m = document.querySelector('${MODAL}') || document.querySelector('${MAIN}'); return [m, ...m.querySelectorAll('.address-blocks, .address-blocks *, .inv-parties, .inv-parties *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) && getComputedStyle(e).display !== 'inline').map((e) => e.className || e.tagName).join(); })()`);
+      assert.equal(over, '', `${what} is too wide`);
+    };
+    const row = (find) => p.ev(`[...document.querySelectorAll('tbody tr')].find((r) => r.innerText.includes(${JSON.stringify(find)})).id = 'mine'`);
+
+    await p.go('/sales/customers');
+    await p.click('#sales-new');
+    await p.fill('#bill-name', 'Web Address Roads');
+    await p.press('Save customer', MODAL, 2);
+    await saved(p, 'Customer saved.');
+    await row('Web Address Roads');
+    await p.press('Edit', '#mine');
+    await p.fill('#bill-name', NAME);
+    await p.fill('#bill-address', LONG);
+    await p.click('#ship-same');
+    assert.equal(await p.ev(`document.querySelector('#ship-name').value`), NAME, 'ship to starts as a copy');
+    await p.fill('#ship-name', 'Site store');
+    await p.fill('#ship-state', 'Gujarat');
+    await fits('the customer window');
+    await shot(p, 'customer addresses');
+    await p.press('Save customer', MODAL, 2);
+    await saved(p, 'Customer saved.');
+    const [customer] = await sales('customers', (c) => c.name === NAME);
+    assert.deepEqual([customer.ship_to.name, customer.ship_to.state], ['Site store', 'Gujarat']);
+
+    // The form: filled from the customer, and the GST follows bill to only.
+    const tax = () => p.text('#d-totals');
+    await p.go('/sales/challans/new');
+    await p.fill('#d-customer', customer.id);
+    assert.equal(await p.ev(`document.querySelector('#ship-name').value`), 'Site store');
+    assert.ok(/CGST 9%/.test(await tax()), 'shipping to Gujarat does not change the GST');
+    await p.click('#ship-same');
+    await p.fill('#bill-city', 'Khed');
+    await p.fill('#bill-state', 'Gujarat');
+    assert.ok(/IGST 18%/.test(await tax()));
+    await p.fill('#bill-gstin', '27AABCD1234E1Z9');
+    await p.fill('.dl-qty', 0.25);
+    await p.press('Save as draft', '#doc-form');
+    await p.until(`/does not belong to Gujarat/.test(document.querySelector('#d-error')?.innerText)`);
+    await p.fill('#bill-state', 'Maharashtra');
+    await shot(p, 'challan form addresses');
+    await p.size(390, 844);
+    await fits('the form on a phone');
+    await shot(p, 'challan form addresses phone');
+    await p.size(1360, 900);
+    await p.press('Save as draft', '#doc-form', 2);
+    await saved(p, 'saved as draft.');
+    const mine = async () => (await sales('challans', (d) => d.customer_id === customer.id))[0];
+    assert.deepEqual((await mine()).ship_to, (await mine()).bill_to, 'ship to followed bill to');
+    assert.equal((await mine()).bill_to.city, 'Khed');
+    await row((await mine()).dc_no);
+    await p.press('Edit addresses', '#mine');
+    assert.ok(await p.ev(`document.querySelector('#ship-same').checked`));
+    await p.click('#ship-same');
+    await p.fill('#ship-name', NAME);
+    await p.fill('#ship-address', LONG);
+    await p.fill('#ship-city', 'Surat');
+    await p.press('Save addresses', MODAL, 2);
+    await saved(p, 'saved.');
+    assert.deepEqual([(await mine()).ship_to.city, (await mine()).bill_to.city], ['Surat', 'Khed']);
+
+    // A draft invoice: its own addresses, then locked.
+    const { dc_date: date, id: dcId } = await mine();
+    await boss.api(`/challans/${dcId}/status`, { status: 'Cancelled' });
+    const { invoiceId } = await boss.api('/invoices', { customerId: customer.id, invoiceDate: date, dueDate: date, items: [{ productId: (await boss.api('/sales')).charges[0].id, qty: 10, rate: 100 }] });
+    const inv = () => boss.api(`/invoices/${invoiceId}`);
+    await p.go(`/sales/invoices?open=${invoiceId}`);
+    await p.until(`document.querySelector('#iv-address')`);
+    await p.click('#iv-address');
+    await p.fill('#bill-gstin', '');
+    await p.fill('#bill-state', 'Gujarat');
+    await p.fill('#ship-name', NAME);
+    await p.fill('#ship-address', LONG);
+    await p.press('Save addresses', MODAL, 2);
+    await saved(p, 'saved.');
+    assert.deepEqual([(await inv()).igst, (await inv()).cgst, (await inv()).customer_id], [180, 0, customer.id]);
+    await p.click(`[data-inv-view="${invoiceId}"]`);
+    await p.until(`document.querySelector('#iv-issue')`);
+    await p.press('Issue invoice', MODAL, 2);
+    await saved(p, 'Invoice issued');
+    await p.click(`[data-inv-view="${invoiceId}"]`);
+    await p.until(`document.querySelector('.invoice-sheet')`);
+    assert.equal(await p.ev(`document.querySelectorAll('#iv-address').length`), 0, 'locked');
+    const parties = await p.text('.inv-parties');
+    assert.equal(parties.split(NAME).length, 3, 'both blocks are on the invoice');
+    assert.ok(/IGST/.test(parties) && /IGST 18%/.test(await p.text('.inv-totals')));
+    await fits('the invoice');
+    await shot(p, 'invoice long addresses');
+    if (shots) await p.pdf(path.join(shots, 'invoice-long-addresses.pdf'));
+    assert.equal(await p.printedPages(), 1);
+    await p.size(390, 844);
+    await fits('the invoice on a phone');
+    await shot(p, 'invoice long addresses phone');
+    noErrors(p);
+  },
+
+  async 'Sales: credit notes and draft invoices'() {
     const p = await b.login('Manager');
     const NOTE = 'web check other';
     const row = (text) => p.ev(`[...document.querySelectorAll('tbody tr')].find((r) => r.innerText.includes(${JSON.stringify(text)})).id = 'mine'`);
-    const quote = async () => (await sales('quotes', (q) => q.notes === NOTE))[0];
 
-    await p.go('/sales/quotes/new');
-    await p.fill('.dl-qty', 2);
-    await p.click('#d-add-line');
-    await p.fill('#d-lines tr:nth-child(2) .dl-qty', 1);
-    await p.fill('#d-notes', NOTE);
-    await p.mouse('#d-draft', 2);
-    await saved(p, 'saved as draft.');
-    await p.go(`/sales/quotes/${(await quote()).id}`);
-    await p.click('#d-lines tr:nth-child(2) .dl-del');
-    await p.press('Save & mark as sent', '#doc-form');
-    await saved(p, 'marked as sent.');
-    assert.equal((await quote()).items.length, 1);
-    await row((await quote()).quote_no);
-    await p.press('Accepted', '#mine');
-    await saved(p, 'marked accepted.');
-    await row((await quote()).quote_no);
-    await p.press('Convert to sales order', '#mine', 2);
-    await saved(p, 'converted to SO-');
-    assert.equal((await quote()).status, 'Converted');
-    await p.go(`/sales/quotes/${(await quote()).id}`);
-    await p.until(has('no longer open for this action'));
-    await p.until(`location.pathname === '/sales/quotes'`);
-
-    const orderNo = (await quote()).converted_to;
-    await p.go('/sales/orders');
-    await row(orderNo);
-    const order = async () => (await sales('orders', (o) => o.so_no === orderNo))[0];
-    if ((await order()).status === 'Draft') {
-      await p.press('Confirm', '#mine');
-      await saved(p, 'confirmed.');
-      await row(orderNo);
-    }
-    await p.press('Cancel', '#mine');
-    await p.press('Cancel order', MODAL);
-    await saved(p, 'cancelled.');
-    assert.equal((await order()).status, 'Cancelled');
-
-    const sub = async () => (await sales('subscriptions', (x) => x.notes === NOTE))[0];
-    await p.go('/sales/subscriptions');
-    await p.click('#sales-new');
-    await p.press('Save subscription', MODAL);
-    await p.until(`document.querySelector('${MODAL} .form-error')`); // no customer yet
-    await p.ev(`document.querySelector('#s-cust').options[1].value`).then((v) => p.fill('#s-cust', v));
-    await p.fill('#s-qty', 0.5);
-    await p.fill('#s-notes', NOTE);
-    await p.press('Save subscription', MODAL, 2);
-    await saved(p, 'saved.');
-    await row((await sub()).sub_no);
-    await p.press('Create invoice', '#mine', 2);
-    await saved(p, 'Draft invoice');
-    assert.equal((await sub()).invoice_count, 1, 'one invoice');
-    await row((await sub()).sub_no);
-    await p.press('Pause', '#mine');
-    await saved(p, 'paused.');
-    await row((await sub()).sub_no);
-    await p.press('Cancel', '#mine');
-    await p.press('Cancel subscription', MODAL);
-    await saved(p, 'cancelled.');
-    assert.equal((await sub()).status, 'Cancelled');
-
-    const draftNo = (await sub()).last_invoice.invoice_no;
+    const { today, customers, products } = await boss.api('/sales');
+    const { invoiceId } = await boss.api('/invoices', { customerId: customers[0].id, invoiceDate: today, dueDate: today, items: [{ productId: products[0].id, qty: 0.5, rate: 38000 }] });
+    const draftNo = (await sales('invoices', (i) => i.id === invoiceId))[0].invoice_no;
     await p.go('/sales/invoices?filter=Draft');
     await row(draftNo);
     await p.click('#mine');
@@ -480,7 +913,8 @@ const checks = {
     assert.ok(cut <= 0, `the buttons are cut off by ${cut}px`);
     await p.press('Bill goods', '#mine');
     await p.settled();
-    await p.click('#d-add-charge');
+    assert.equal(await p.ev(`document.querySelectorAll('#d-add-charge').length`), 0);
+    await p.click('#d-add-line');
     assert.ok(await p.ev(`document.querySelector('.dl-qty').readOnly && !document.querySelector('#d-lines tr:nth-child(2) .dl-qty').readOnly`), 'only the goods are fixed');
     await p.fill('#d-lines tr:nth-child(2) .dl-qty', 80);
     await p.press('Save & issue invoice', '#doc-form');
@@ -489,6 +923,7 @@ const checks = {
     assert.ok(/0\.50 MT of goods/.test(await p.text('#d-totals')), 'kilograms are not added to the tonnes');
     const box = await p.ev(`document.querySelector('.dl-qty').offsetWidth`);
     assert.ok(box >= 70, `the quantity box is only ${box}px wide`);
+    for (const [sel, v] of [['#bill-gstin', ''], ['#bill-state', 'Kerala'], ['#bill-name', 'Kochi office']]) await p.fill(sel, v);
     await shot(p, 'invoice form with HCl');
     await p.press('Save & issue invoice', '#doc-form', 2);
     await p.until(`document.querySelector('.invoice-sheet')`);
@@ -496,15 +931,18 @@ const checks = {
     near((await truck()).billed, (31000 + 3640) * 1.18, 'billed');
 
     await mark();
-    await p.press('+ HCl / water', '#mine');
+    await p.press('+ Extra bill', '#mine');
     await p.settled();
     assert.ok((await p.text(MAIN)).includes(vehicle));
+    assert.deepEqual(await p.ev(`['#bill-name', '#bill-state'].map((x) => document.querySelector(x).value)`), ['Kochi office', 'Kerala'], 'starts like the invoice of the goods');
+    await p.click('#d-add-line');
     await p.fill('#d-lines tr:nth-child(2) .dl-qty', 4000);
     await p.fill('#d-lines tr:nth-child(2) .dl-rate', 0.35); // the empty HCl line is left out
     await shot(p, 'extra bill for a truck');
     await p.press('Save & issue invoice', '#doc-form', 2);
     await p.until(`document.querySelector('.invoice-sheet')`);
-    assert.ok(/4,000 L/.test(await p.text(MODAL)) && (await p.text(MODAL)).includes(dcNo));
+    const sheet = await p.text(MODAL);
+    assert.ok(/4,000 L/.test(sheet) && sheet.includes(dcNo), `the invoice shows: ${sheet}`);
     assert.equal(await p.ev(`document.querySelectorAll('.inv-items tbody tr').length + document.querySelectorAll('#iv-return').length`), 1, 'one line, and nothing to return');
     assert.equal((await truck()).invoices.length, 2, 'one more invoice on the same truck');
 
@@ -517,55 +955,201 @@ const checks = {
     noErrors(p);
   },
 
-  async 'Diesel: received, used, refused and deleted; and the daily report on paper'() {
+  async 'Invoice items: HCl and water in the normal list, and a new item that is kept for later'() {
+    const p = await b.login('Accountant');
+    const names = () => p.ev(`[...document.querySelector('#d-lines tr:last-child .dl-prod').options].map((o) => o.text)`);
+    await p.go('/sales/invoices/new');
+    assert.ok((await names()).includes('Water') && (await names()).some((n) => /HCl/.test(n)));
+    await p.fill('.dl-qty', 0.1);
+    await p.click('#d-new-item');
+    await p.press('Save item', '#item-form');
+    await p.until(`document.querySelector('#item-form .form-error')`);
+    for (const [sel, v] of [['#item-name', 'Web check solvent'], ['#item-unit', 'L'], ['#item-rate', 12.5]]) await p.fill(sel, v);
+    await shot(p, 'new item');
+    await p.press('Save item', '#item-form', 2);
+    await saved(p, 'Item saved.');
+    assert.equal((await sales('charges', (c) => c.name === 'Web check solvent')).length, 1);
+    assert.deepEqual(await p.ev(`[...document.querySelectorAll('#d-lines tr')].map((r) => r.querySelector('.dl-prod').selectedOptions[0].text + ' ' + r.querySelector('.dl-qty').value + ' ' + r.querySelector('.dl-rate').value)`).then((x) => x[1]), 'Web check solvent  12.5');
+    await p.fill('#d-lines tr:nth-child(2) .dl-qty', 40);
+    await shot(p, 'invoice with a new item');
+    await p.press('Save as draft', '#doc-form', 2);
+    await p.until(`document.querySelector('.invoice-sheet')`);
+    assert.ok(/Web check solvent[\s\S]*40 L/.test(await p.text(MODAL)));
+    await p.go('/sales/invoices/new');
+    assert.ok((await names()).includes('Web check solvent'), 'there for the next invoice');
+    await p.go('/sales/challans/new');
+    assert.ok(!(await names()).some((n) => /HCl|Water|solvent/.test(n)), 'a challan has only goods');
+    noErrors(p);
+  },
+
+  async 'Diesel: received in litres, checked by QC, used on a batch as fuel, and shown in litres everywhere'() {
+    const diesel = async () => (await boss.api('/inventory')).tanks.find((t) => t.category === 'diesel');
+    const [{ poId }] = await boss.api('/purchase-orders', { lines: [{ supplierId: 2, material: 'Diesel', qty: 900, rate: 91.5 }] });
+    const poItem = (await boss.api('/purchase-orders')).orders.find((o) => o.id === poId).items[0];
     const p = await b.login('Operator');
-    const stock = async () => (await boss.api('/diesel')).summary.stock;
-    const before = await stock();
-    await p.go('/diesel');
-    await p.fill('#dz-kind', 'Received');
-    await p.fill('#dz-litres', 250.5);
-    await p.fill('#dz-details', 'Web check bill');
-    await p.press('Save entry', '#diesel-form', 2);
-    await saved(p, 'Diesel entry saved');
-    near(await stock(), before + 250.5, 'saved once');
-    await p.fill('#dz-kind', 'Used');
-    await p.fill('#dz-litres', 999999);
-    await p.fill('#dz-details', 'Web check use');
-    await p.press('Save entry', '#diesel-form');
-    await p.until(has('not enough diesel'));
-    assert.equal(await p.ev(`document.querySelector('#dz-details').value`), 'Web check use', 'a refused save keeps what was typed');
-    await p.fill('#dz-litres', 50);
-    await p.press('Save entry', '#diesel-form');
-    await p.until(has('Web check use'));
-    await p.settled();
-    near(await stock(), before + 200.5, 'stock');
-    assert.ok(!(await p.text(MAIN)).includes('Delete'), 'only the manager deletes');
+    await p.go('/purchases/receipts');
+    await p.fill('#g-gross', 12525);
+    await p.fill('#g-tare', 12400);
+    await p.fill('#g-mat', 'Diesel');
+    assert.equal(await p.ev(`document.querySelectorAll('#g-gross, #g-tare, #g-challan-qty, #g-net-mt').length`), 0, 'diesel is not weighed');
+    assert.equal(await p.ev(`document.querySelector('#g-litres').value`), '', 'the weight did not become litres');
+    const preview = await p.text('#stock-preview-box');
+    assert.ok(/10,000 L/.test(preview) && !/MT/.test(preview), preview);
+    await p.fill('#g-challan', 'DIESEL-1');
+    await p.fill('#g-vehicle', 'MH-43-1');
+    await p.fill('#g-challan-litres', 510);
+    await p.fill('#g-litres', 50000);
+    await p.until(`/exceeds free space/.test(document.querySelector('#stock-preview-box').innerText)`);
+    await p.mouse('#g-confirm-btn');
+    await p.until(has('No tank has room for this load'));
+    await p.fill('#g-litres', 500.5);
+    assert.ok(/-9\.5 L \(-1\.9%\)/.test(await p.ev(`[...document.querySelectorAll('#grn-form input[readonly]')].map((i) => i.value).join(' ')`)), 'variance in litres');
+    await shot(p, 'diesel receipt');
+    await p.size(390, 844);
+    assert.ok(await p.ev(`document.documentElement.scrollWidth - innerWidth`) <= 0, 'fits a phone');
+    await shot(p, 'diesel receipt phone');
+    await p.size(1360, 900);
+    await p.mouse('#g-draft-btn', 2);
+    await saved(p, 'saved as draft');
+    assert.equal(await markDraft(p, 'Diesel'), 1);
+    assert.ok((await p.ev(`document.querySelector('#mine').parentElement.innerText`)).includes('500.5 L'), 'the draft in litres');
+    await p.mouse('#mine');
+    await p.until(`document.querySelector('#g-delete-btn')`);
+    assert.deepEqual(await p.ev(`[document.querySelector('#g-litres').value, document.querySelector('#g-challan-litres').value]`), ['500.5', '510']);
+    await p.mouse('#g-confirm-btn', 2);
+    await saved(p, 'sent to QC');
+    const [own, ...more] = await receiptsOf('DIESEL-1');
+    assert.equal(more.length, 0, 'one receipt');
+    assert.deepEqual([own.qty, own.unit], [500.5, 'L']);
+
+    // The gate receives part of the order, without a price.
+    const gate = await b.login('Gatekeeper');
+    await gate.fill('#g-po', poItem.id);
+    assert.equal(await gate.ev(`document.querySelector('#g-litres').value`), '900', 'what is still to come');
+    await gate.fill('#g-litres', 400);
+    await gate.fill('#g-challan', 'DIESEL-PO');
+    await gate.fill('#g-vehicle', 'MH-43-2');
+    assert.ok(!/₹/.test(await gate.text(MAIN)));
+    await gate.mouse('#g-confirm-btn');
+    await saved(gate, 'sent to QC');
+    assert.equal((await boss.api('/purchase-orders')).orders.find((o) => o.id === poId).items[0].under_qc_qty, 400);
+    noErrors(gate);
+
+    const lab = await b.login('QC');
+    await lab.go('/qc/purchase');
+    assert.ok(/ L of diesel received/.test(await lab.text(MAIN)), 'waiting litres are not in the MT');
+    await lab.mouse(`[data-qc-open="${own.id}"]`);
+    await lab.until(`document.querySelector('#qc-form')`);
+    const review = await lab.text(MODAL);
+    assert.ok(/500\.5 L/.test(review) && /510 L/.test(review) && !/MT/.test(review), review);
+    await shot(lab, 'diesel qc');
+    const before = (await diesel()).current_mt;
+    await lab.upload('#qc-file', report);
+    await lab.fill('#qc-remarks', 'clear');
+    await lab.mouse('[data-qc-decision=Approved]');
+    await saved(lab, 'approved');
+    near((await diesel()).current_mt, before + 0.5005, 'in the tank');
+    noErrors(lab);
+
+    // On a batch it is fuel: a cost, but no weight.
+    await p.go('/production?line=Line+2');
+    assert.ok(!(await p.ev(`[...document.querySelectorAll('.inp-mat')].some((x) => x.value === 'Diesel')`)), 'no diesel row to start with');
+    await p.fill('#b-grade', 'PMB 40');
+    await p.fill('#b-bit-qty', 1);
+    await p.fill('.inp-qty', 40);
+    const share = () => p.text('#auto-pct-label');
+    const cost = () => p.text('#cost-total');
+    const [shareBefore, costBefore] = [await share(), await cost()];
+    await p.click('#add-chem-btn');
+    await p.fill('#inputs-tbody tr:last-child .inp-mat', 'Diesel');
+    await p.fill('#inputs-tbody tr:last-child .inp-qty', 60);
+    await p.until(`document.querySelector('#fuel-note')`);
+    assert.equal(await share(), shareBefore, 'the polymer % does not change');
+    assert.notEqual(await cost(), costBefore, 'the cost does');
+    await p.fill('.ct-capacity', 200);
+    await p.fill('.ct-count', 5);
+    await p.fill('#b-remarks', 'diesel batch');
+    await shot(p, 'diesel batch');
+    const [full] = [(await diesel()).current_mt];
+    await p.mouse('#submit-batch-btn', 2);
+    await saved(p, 'sent to QC');
+    const [made] = await batchesOf('diesel batch');
+    near(made.yield_pct, 96.15, 'yield without the diesel');
+    near((await diesel()).current_mt, full - 0.06, 'the tank');
     noErrors(p);
 
     const m = await b.login('Manager');
-    await m.go('/diesel');
-    await m.ev(`[...document.querySelectorAll('tbody tr')].find((r) => r.innerText.includes('Web check use')).id = 'mine'`);
-    await m.press('Delete', '#mine');
-    await m.press('Delete entry', MODAL, 2);
-    await saved(m, 'Entry deleted.');
-    near(await stock(), before + 250.5, 'back in stock');
-    await m.go('/overview?d=overview');
-    assert.ok(/Diesel in stock/i.test(await m.text(MAIN)));
+    for (const address of ['/overview?d=overview', '/inventory', '/report']) {
+      await m.go(address);
+      const line = await m.ev(`[...document.querySelectorAll('.tank-item, .report-section tr')].find((x) => x.innerText.includes('Diesel tank')).innerText`);
+      assert.ok(/[\d,.]+ L/.test(line) && !/MT/.test(line), `${address}: ${line}`);
+      await shot(m, `diesel ${address.slice(1, 7)}`);
+    }
+    noErrors(m);
+  },
 
+  async 'The daily report: a receipt of the day, the day before, and on paper'() {
+    await boss.api('/receipts', latex('REPORT-1'));
+    const { grn_no: grnNo } = (await receiptsOf('REPORT-1'))[0];
+    const m = await b.login('Manager');
     await m.go('/report');
-    assert.ok((await m.text('.report-sheet')).includes('Web check bill'));
+    assert.ok((await m.text('.report-sheet')).includes(grnNo));
     await m.click('#rep-before');
     await m.until(`location.search.startsWith('?date=')`);
     await m.settled();
-    assert.ok(!(await m.text('.report-sheet')).includes('Web check bill'), 'the day before');
+    assert.ok(!(await m.text('.report-sheet')).includes(grnNo), 'the day before');
     if (shots) await m.pdf(path.join(shots, 'daily-report.pdf'));
     const pages = await m.printedPages();
     assert.ok(pages >= 1 && pages <= 3, `${pages} printed pages`);
     noErrors(m);
   },
 
+  async 'Production graph: curves, the figures of a day, and the same figures in the table'() {
+    const p = await b.login('Manager');
+    await p.go('/overview');
+    const curves = `[...document.querySelectorAll('.trend path.recharts-curve')].filter((c) => c.getAttribute('stroke') !== 'none' && c.getAttribute('d')?.includes('C'))`;
+    await p.until(`${curves}.length === 2`);
+    await new Promise((done) => { setTimeout(done, 900); }); // the curves draw themselves
+    await p.ev(`document.querySelector('.trend').scrollIntoView({ block: 'center' })`);
+    await p.ev(`(() => { const r = document.querySelector('.trend .recharts-surface').getBoundingClientRect(); const at = { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }; const w = document.querySelector('.trend .recharts-wrapper'); w.dispatchEvent(new MouseEvent('mouseover', at)); w.dispatchEvent(new MouseEvent('mousemove', at)); })()`);
+    await p.until(`document.querySelector('.trend-tip')`);
+    assert.ok(/MT Production[\s\S]*MT Bitumen consumed/.test(await p.text('.trend-tip')));
+    await shot(p, 'production graph');
+    await p.click('.trend summary');
+    const table = await p.ev(`[...document.querySelectorAll('.trend-table tbody tr')].map((r) => [...r.cells].slice(1).map((c) => Number(c.innerText.replace(/,/g, ''))))`);
+    const { metrics } = await boss.api('/overview');
+    assert.equal(table.length, 30);
+    metrics.toReversed().slice(1).forEach((m, i) => { // not today: other checks are making batches
+      near(table[i + 1][0], m.production_mt, 'production');
+      near(table[i + 1][1], m.bitumen_consumed_mt, 'bitumen');
+    });
+    noErrors(p);
+  },
+
   async 'Dashboards: every widget, resize, reorder, rename, default and delete'() {
     const p = await b.login('Manager');
+    // A layout saved while there were still "Orders to invoice" and "Diesel in stock" widgets opens without them.
+    const { id: oldId } = await boss.api('/dashboards', { name: 'Old layout', widgets: [{ type: 'kpi-open-orders', size: 1 }, { type: 'kpi-diesel', size: 1 }, { type: 'kpi-overdue', size: 1 }] });
+    await p.go(`/overview?d=${oldId}`);
+    await p.until(`document.querySelector('.widget-body')`);
+    assert.equal(await p.ev(`document.querySelectorAll('.widget-body').length`), 1);
+    await p.click('#cd-edit');
+    await p.click('#cd-delete');
+    await p.press('Delete dashboard', MODAL);
+    await saved(p, 'Dashboard deleted.');
+    // The sales template has no removed widget in it either.
+    await p.click('#dash-new');
+    await p.ev(`document.querySelector('[name=nd-template][value=sales]').click()`);
+    await p.fill('#nd-name', 'Sales template');
+    await p.press('Create dashboard', MODAL);
+    await saved(p, 'Dashboard created');
+    await p.until(`document.querySelector('.widget-body')`);
+    assert.equal(await p.ev(`document.querySelectorAll('.widget-body').length`), (await boss.api('/dashboards')).find((d) => d.name === 'Sales template').widgets.length);
+    await p.click('#cd-edit');
+    await p.click('#cd-delete');
+    await p.press('Delete dashboard', MODAL);
+    await saved(p, 'Dashboard deleted.');
+
     const dash = async () => (await boss.api('/dashboards')).find((d) => d.name.startsWith('Web check'));
     const sent = () => p.settled();
     await p.click('#dash-new');
@@ -581,7 +1165,7 @@ const checks = {
     await p.click('#wl-add');
     await saved(p, 'widgets added.');
     const count = (await dash()).widgets.length;
-    assert.ok(count >= 18, `${count} widgets`);
+    assert.ok(count >= 17, `${count} widgets`);
     await p.click('#cd-done');
     assert.equal(await p.ev(`[...document.querySelectorAll('.widget-body')].filter((w) => w.innerText.trim().length > 5 && !/could not load|undefined|NaN/.test(w.innerText)).length`), count, 'every widget shows its data');
     assert.ok(await p.ev(`[...document.querySelectorAll('.widget')].every((w) => w.scrollHeight <= w.clientHeight + 2)`), 'widgets fit their content');
@@ -637,7 +1221,7 @@ const checks = {
   async 'Reset demo: the manager gets fresh sample data'() {
     await boss.click('#reset-db-btn');
     await saved(boss, 'Demo data rebuilt');
-    assert.equal((await receiptsOf('OP-77')).length + (await receiptsOf('QC-1')).length, 0);
+    assert.equal((await receiptsOf('OP-77')).length + (await receiptsOf('GATE-77')).length + (await receiptsOf('QC-1')).length, 0);
     assert.equal(boss.dialogs.length, 1, 'it asks first');
   }
 };
@@ -651,7 +1235,11 @@ const run = async ([name, check]) => {
 };
 try {
   const all = Object.entries(checks);
-  await Promise.all(all.slice(0, -1).map(run));
+  // The two Sales checks measure the same tank, so they take turns.
+  const inTurn = async (list) => { for (const check of list) await run(check); };
+  const isSales = ([name]) => name.startsWith('Sales:');
+  const together = all.slice(0, -1);
+  await Promise.all([inTurn(together.filter(isSales)), ...together.filter((c) => !isSales(c)).map(run)]);
   await run(all.at(-1));
 } finally {
   await b.close();

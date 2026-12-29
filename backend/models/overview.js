@@ -1,11 +1,12 @@
 // Figures for the Overview page, the dashboard widgets and the Inventory page.
 import { rows, row } from '../storage/db.js';
-import { dateOffset, MATERIALS, round2 } from './common.js';
+import { dateOffset, MATERIALS, ownQty, round2 } from './common.js';
 import { availableStock, qcReservedMt } from './stock.js';
-import { dieselSummary } from './diesel.js';
+import { beingCorrected } from './corrections.js';
 import { getPurchaseOrders } from './purchaseOrders.js';
 import { getSalesContext, salesSummary } from './sales.js';
 import { getQcRequests, qcPendingCounts } from './qc.js';
+import { RECEIPT_COLUMNS } from './receipts.js';
 
 export function getDashboardData(range) {
   const tanks = rows('SELECT * FROM tanks ORDER BY id');
@@ -24,7 +25,7 @@ export function getDashboardData(range) {
   const since = dateOffset(-(dayCount - 1));
   const filteredBatches = batches.filter((batch) => batch.created_at.slice(0, 10) >= since);
   // Drafts are batches an operator is still entering: the line is running them now.
-  const drafts = rows("SELECT * FROM production_batches WHERE status = 'Draft' ORDER BY id DESC");
+  const drafts = rows("SELECT * FROM production_batches WHERE status = 'Draft' AND reopened_by IS NULL ORDER BY id DESC");
 
   // The trend comes from the batches themselves. Production counts only output QC has passed;
   // bitumen consumed counts every submitted batch, because the bitumen is used whatever QC decides.
@@ -55,9 +56,9 @@ export function getDashboardData(range) {
     batches,
     filteredBatches,
     drafts,
+    correcting: beingCorrected(),
     qcFails,
     sales: salesSummary(),
-    diesel: dieselSummary(),
     metrics
   };
 }
@@ -113,8 +114,7 @@ export function getWidgetData() {
   const spendByMaterial = {};
   rows("SELECT * FROM goods_receipts WHERE status = 'Confirmed' AND qc_result = 'Accepted' AND substr(created_at, 1, 10) >= ?", [since30])
     .forEach((g) => {
-      const units = g.material === 'Bitumen' ? g.net_mt : g.net_mt * 1000;
-      spendByMaterial[g.material] = (spendByMaterial[g.material] || 0) + units * g.landed_cost_per_unit;
+      spendByMaterial[g.material] = (spendByMaterial[g.material] || 0) + ownQty(g.material, g.net_mt) * g.landed_cost_per_unit;
     });
 
   return {
@@ -125,7 +125,6 @@ export function getWidgetData() {
       ...salesSummary(),
       monthSales: round2(issued.filter((inv) => inv.invoice_date >= monthStart).reduce((s, inv) => s + inv.subtotal, 0)),
       monthInvoiceCount: issued.filter((inv) => inv.invoice_date >= monthStart).length,
-      openOrders: sales.orders.filter((o) => ['Confirmed', 'Partially invoiced'].includes(o.status)),
       byProduct: Object.entries(salesByProduct).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value),
       aging,
       topCustomers: sales.customers.filter((c) => c.outstanding > 0).sort((a, b) => b.outstanding - a.outstanding).slice(0, 5),
@@ -136,7 +135,7 @@ export function getWidgetData() {
       openPoValue: round2(openPos.reduce((s, po) => s + po.open_value, 0)),
       dueThisWeek: openPos.filter((po) => po.expected_date && po.expected_date <= dateOffset(7)).length,
       spendByMaterial: Object.entries(spendByMaterial).map(([label, value]) => ({ label, value: round2(value) })).sort((a, b) => b.value - a.value),
-      recentReceipts: rows('SELECT g.*, s.name AS supplier_name FROM goods_receipts g LEFT JOIN suppliers s ON s.id = g.supplier_id ORDER BY g.id DESC LIMIT 6')
+      recentReceipts: rows(`SELECT ${RECEIPT_COLUMNS}, s.name AS supplier_name FROM goods_receipts g LEFT JOIN suppliers s ON s.id = g.supplier_id ORDER BY g.id DESC LIMIT 6`)
     }
   };
 }

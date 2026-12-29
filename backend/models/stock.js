@@ -1,6 +1,6 @@
 // Stock on hand, rates, lots and tank space.
 import { rows, row } from '../storage/db.js';
-import { QC_TAG, materialInfo, round2 } from './common.js';
+import { MATERIALS, QC_TAG, materialInfo, round2, tankText } from './common.js';
 
 // Landed rate (freight and tax included) of the newest accepted lot: for costing only.
 export function latestRate(material) {
@@ -13,11 +13,12 @@ export function latestRate(material) {
 
 // What the supplier last charged, before freight and tax: the rate to suggest on orders and receipts.
 // Suggesting the landed rate would add freight and tax a second time.
-export function latestPurchaseRate(material) {
+// With a supplier, that supplier's last rate comes first.
+export function latestPurchaseRate(material, supplierId = null) {
   const grn = row(
     `SELECT rate FROM goods_receipts WHERE LOWER(material) = LOWER(?) AND status = 'Confirmed' AND qc_result = 'Accepted' AND rate > 0
-      ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [material]
+      ORDER BY supplier_id IS ? DESC, created_at DESC, id DESC LIMIT 1`,
+    [material, supplierId]
   );
   return round2(grn ? grn.rate : materialInfo(material).defaultRate);
 }
@@ -45,25 +46,36 @@ export function qcReservedMt(tankId) {
 
 export function tankSpace(tank) {
   const reserved = qcReservedMt(tank.id);
-  return { reserved, free: tank.capacity_mt - tank.current_mt - reserved };
+  return { category: tank.category, reserved, free: tank.capacity_mt - tank.current_mt - reserved };
 }
 
-export function spaceError(tank, space, needed, what = 'The selected tank') {
-  const reservedNote = space.reserved > 1e-9 ? ` (${space.reserved.toFixed(1)} MT is held for items waiting for QC)` : '';
-  return new Error(`${what} has only ${Math.max(0, space.free).toFixed(1)} MT free${reservedNote}; ${needed.toFixed(2)} MT is needed.`);
+export function spaceError(space, needed, what) {
+  const reservedNote = space.reserved > 1e-9 ? ` (${tankText(space, space.reserved)} is held for items waiting for QC)` : '';
+  return new Error(`${what} has only ${tankText(space, Math.max(0, space.free))} free${reservedNote}; ${tankText(space, needed, 2)} is needed.`);
 }
+
+const TANK_OF = { Bitumen: 'bitumen', Polymer: 'polymer', Diesel: 'diesel' }; // the rest goes into the chemical store
+
+/** The tank a receipt of this material goes into: the one with the most free space, or null if there is no such tank. */
+export function receivingTank(material) {
+  return rows('SELECT * FROM tanks WHERE category = ? ORDER BY id', [TANK_OF[material] || 'chemical'])
+    .map((t) => ({ ...t, ...tankSpace(t) })).sort((a, b) => b.free - a.free)[0] || null;
+}
+
+// ownQty() in SQL, for goods receipts (alias g).
+const OWN_QTY_SQL = `CASE WHEN g.material IN (${MATERIALS.filter((m) => m.unit === 'MT').map((m) => `'${m.name}'`)}) THEN g.net_mt ELSE g.net_mt * 1000 END`;
 
 // Spot receipts (no PO) waiting for QC: incoming material the planner must not order again.
 export function underQcSpotQty(material) {
   return row(
-    `SELECT COALESCE(SUM(CASE WHEN g.material = 'Bitumen' THEN g.net_mt ELSE g.net_mt * 1000 END), 0) AS q
+    `SELECT COALESCE(SUM(${OWN_QTY_SQL}), 0) AS q
        FROM goods_receipts g WHERE LOWER(g.material) = LOWER(?) AND g.status = 'Confirmed' AND g.qc_result = ? AND g.po_item_id IS NULL`,
     [material, QC_TAG]
   ).q;
 }
 
 // Quantity of a purchase order line (alias i) that has arrived and is waiting for QC.
-export const UNDER_QC_SQL = `(SELECT COALESCE(SUM(CASE WHEN g.material = 'Bitumen' THEN g.net_mt ELSE g.net_mt * 1000 END), 0)
+export const UNDER_QC_SQL = `(SELECT COALESCE(SUM(${OWN_QTY_SQL}), 0)
                FROM goods_receipts g WHERE g.po_item_id = i.id AND g.status = 'Confirmed' AND g.qc_result = 'Under QC') AS under_qc_qty`;
 
 // Still to come on purchase orders. A line counts as complete at 98%, as on the PO itself; material

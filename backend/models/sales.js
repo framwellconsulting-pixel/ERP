@@ -1,8 +1,7 @@
 // Everything the Sales page shows, and the sales totals.
 import { rows } from '../storage/db.js';
-import { dateOffset, nextDocNo, yearly, COMPANY_STATE, round2, computeTotals } from './common.js';
-import { soRemaining } from './salesOrders.js';
-import { getQuotes } from './quotes.js';
+import { dateOffset, nextDocNo, yearly, COMPANY_STATE, LINES, round2 } from './common.js';
+import { customerAddresses, withAddresses } from './addresses.js';
 import { getChallans } from './challans.js';
 import { invoiceDisplayStatus, invoiceMt, getPayments } from './invoices.js';
 import { getCreditNotes } from './creditNotes.js';
@@ -14,30 +13,16 @@ import { getTrucks } from './trucks.js';
 export function getSalesContext() {
   const today = dateOffset(0);
   const customers = rows('SELECT * FROM customers ORDER BY name');
-  const tanks = rows("SELECT * FROM tanks WHERE category IN ('finished_emulsion','finished_pmb')");
   const finishedStock = {};
-  tanks.forEach((t) => { finishedStock[t.category] = (finishedStock[t.category] || 0) + t.current_mt; });
-
-  const orders = rows(
-    `SELECT o.*, c.name AS customer_name, c.state AS customer_state FROM sales_orders o
-       LEFT JOIN customers c ON c.id = o.customer_id ORDER BY o.id DESC`
-  ).map((o) => ({
-    ...o,
-    items: rows('SELECT i.*, p.name AS product_name, p.grade, p.code FROM so_items i LEFT JOIN products p ON p.id = i.product_id WHERE so_id = ?', [o.id]),
-    remaining: soRemaining(o.id)
-  })).map((o) => ({
-    ...o,
-    // Value not billed yet, incl. GST, for the "to invoice" totals.
-    to_invoice: ['Confirmed', 'Partially invoiced'].includes(o.status)
-      ? computeTotals(o.remaining.map((r) => ({ qty: Math.max(0, r.ordered - r.invoiced), rate: r.rate })), o.customer_state).total : 0
-  }));
+  rows('SELECT * FROM tanks').filter((t) => LINES.some((l) => l.output === t.category))
+    .forEach((t) => { finishedStock[t.category] = (finishedStock[t.category] || 0) + t.current_mt; });
 
   const invoices = rows(
-    `SELECT i.*, c.name AS customer_name, c.state AS customer_state, o.so_no FROM invoices i
+    `SELECT i.*, c.name AS customer_name, o.so_no FROM invoices i
        LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN sales_orders o ON o.id = i.so_id
       ORDER BY i.id DESC`
   ).map((inv) => ({
-    ...inv,
+    ...withAddresses(inv),
     balance: round2(inv.total - inv.amount_paid),
     display_status: invoiceDisplayStatus(inv, today),
     qty_mt: invoiceMt(inv.id)
@@ -55,20 +40,17 @@ export function getSalesContext() {
     companyState: COMPANY_STATE,
     customers: customers.map((c) => ({
       ...c,
+      ...customerAddresses(c),
       outstanding: round2(outstanding[c.id] || 0),
       invoiceCount: invoices.filter((inv) => inv.customer_id === c.id && inv.status !== 'Draft').length
     })),
     products: getProducts(),
     charges: getChargeItems(),
     finishedStock,
-    orders,
     invoices,
     summary: salesSummary(),
-    nextSoNo: nextDocNo('sales_orders', 'so_no', yearly('SO'), 43),
     nextInvoiceNo: nextDocNo('invoices', 'invoice_no', yearly('INV'), 117),
-    nextQuoteNo: nextDocNo('quotes', 'quote_no', yearly('QT'), 16),
     nextDcNo: nextDocNo('delivery_challans', 'dc_no', yearly('DC'), 50),
-    quotes: getQuotes(today),
     challans,
     trucks: getTrucks(challans, invoices),
     returns: getSalesReturns(),

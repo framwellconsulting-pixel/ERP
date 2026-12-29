@@ -2,18 +2,20 @@
 import { useNavigate } from 'react-router';
 import { addDays } from '../../../shared/plant.js';
 import { formatDate, formatINR, formatLakhs, formatNum } from '../format.js';
-import { Badge, ConfirmModal, Kpi, toast } from '../ui.jsx';
-import { Items, List, RowButton, Status, filterFrom, isOpenInvoice, issuedText, monthStart, qtyOf, sum, useSend } from './salesParts.jsx';
-import { ApplyCreditWindow, DispatchWindow, InvoiceWindow, PaymentWindow, RefundWindow, creditProblem } from './salesWindows.jsx';
+import { Badge, Kpi, toast } from '../ui.jsx';
+import { Items, List, RowButton, Status, filterFrom, isOpenInvoice, issuedText, monthStart, qtyOf, shipsElsewhere, sum, useSend } from './salesParts.jsx';
+import { AddressWindow, ApplyCreditWindow, CustomerWindow, DispatchWindow, InvoiceWindow, PaymentWindow, RefundWindow, creditProblem } from './salesWindows.jsx';
 
 const same = (...labels) => labels.map((l) => [l, l]);
+const shipPlace = (doc) => [doc.ship_to.name, doc.ship_to.city].filter(Boolean).join(', ');
 const Sub = ({ children }) => <div className="page-subtitle">{children}</div>;
 
 // ---------- Customers ----------
 
 const CUSTOMER_VIEWS = [['all', 'All Customers'], ['due', 'Customers with balance due'], ['overdue', 'Customers with overdue invoices']];
 
-export function Customers({ s: { ctx }, params }) {
+export function Customers({ s, params }) {
+  const { ctx, open, done } = s;
   const navigate = useNavigate();
   const view = filterFrom(params, CUSTOMER_VIEWS);
   const overdue = new Set(ctx.invoices.filter((i) => i.display_status === 'Overdue').map((i) => i.customer_id));
@@ -28,214 +30,25 @@ export function Customers({ s: { ctx }, params }) {
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th>GSTIN</th><th>Location</th><th>Tax type</th><th>Payment terms</th><th className="num">Invoices</th><th className="num">Outstanding</th></tr></thead>
+          <thead><tr><th>Name</th><th>GSTIN</th><th>Location</th><th>Tax type</th><th>Payment terms</th><th className="num">Invoices</th><th className="num">Outstanding</th><th /></tr></thead>
           <tbody>
             {list.map((c) => (
               <tr key={c.id}>
                 <td><strong>{c.name}</strong>{c.phone && <Sub>{c.phone}</Sub>}</td>
                 <td><code>{c.gstin || '—'}</code></td>
-                <td>{[c.city, c.state].filter(Boolean).join(', ')}</td>
+                <td>{[c.city, c.state].filter(Boolean).join(', ')}{shipsElsewhere(c) && <Sub>Ships to {shipPlace(c)}</Sub>}</td>
                 <td>{c.state === ctx.companyState ? 'CGST + SGST' : 'IGST'}</td>
                 <td>{c.terms_days ? `Net ${c.terms_days}` : 'Due on receipt'}</td>
                 <td className="num">{c.invoiceCount}</td>
                 <td className="num">{c.outstanding > 0 ? <strong>{formatINR(c.outstanding)}</strong> : '—'}</td>
+                <td className="row-actions"><RowButton onClick={() => open(<CustomerWindow s={s} customer={c} onSaved={() => done('Customer saved.')} />)}>Edit</RowButton></td>
               </tr>
             ))}
-            {!list.length && <tr><td colSpan={7} className="empty-cell">No customers in this view.</td></tr>}
+            {!list.length && <tr><td colSpan={8} className="empty-cell">No customers in this view.</td></tr>}
           </tbody>
         </table>
       </div>
     </div>
-  );
-}
-
-// ---------- Quotes ----------
-
-const QUOTE_FILTERS = [['all', 'All'], ...same('Draft', 'Sent', 'Accepted', 'Converted', 'Declined', 'Expired')];
-
-export function Quotes({ s: { ctx, done }, params }) {
-  const navigate = useNavigate();
-  const [busy, send] = useSend(done);
-  const { quotes } = ctx;
-  const filter = filterFrom(params, QUOTE_FILTERS);
-  const open = quotes.filter((q) => ['Draft', 'Sent'].includes(q.display_status));
-  const accepted = quotes.filter((q) => q.status === 'Accepted');
-  const decided = quotes.filter((q) => ['Accepted', 'Converted', 'Declined'].includes(q.status));
-  const won = decided.filter((q) => q.status !== 'Declined');
-  const expiring = open.filter((q) => q.expiry_date && q.expiry_date <= addDays(ctx.today, 7));
-
-  const row = (q) => {
-    const undecided = ['Draft', 'Sent'].includes(q.status);
-    const mark = (status) => send(`/quotes/${q.id}/status`, { status }, `${q.quote_no} marked ${status.toLowerCase()}.`);
-    return (
-      <tr key={q.id}>
-        <td><strong>{q.quote_no}</strong></td>
-        <td>{formatDate(q.quote_date)}</td>
-        <td>{q.customer_name}<Sub>{q.customer_state}</Sub></td>
-        <td><Items items={q.items} rates /></td>
-        <td className={q.display_status === 'Expired' ? 'text-danger' : ''}>{formatDate(q.expiry_date)}</td>
-        <td className="num">{formatINR(q.total)}</td>
-        <td><Status status={q.display_status} />{q.converted_to && <Sub>→ {q.converted_to}</Sub>}</td>
-        <td className="row-actions">
-          {q.status === 'Draft' && <RowButton disabled={busy} onClick={() => mark('Sent')}>Mark sent</RowButton>}
-          {undecided && <RowButton disabled={busy} onClick={() => mark('Accepted')}>Accepted</RowButton>}
-          {(undecided || q.status === 'Accepted') && (
-            <>
-              <RowButton tone="primary" disabled={busy} onClick={() => send(`/quotes/${q.id}/order`, {}, (r) => `${q.quote_no} converted to ${r.soNo}.`)}>Convert to sales order</RowButton>
-              <RowButton onClick={() => navigate(`/sales/invoices/new?quote=${q.id}`)}>Convert to invoice</RowButton>
-            </>
-          )}
-          {undecided && <RowButton tone="ghost" onClick={() => navigate(`/sales/quotes/${q.id}`)}>Edit</RowButton>}
-          {undecided && <RowButton tone="ghost" disabled={busy} onClick={() => mark('Declined')}>Declined</RowButton>}
-        </td>
-      </tr>
-    );
-  };
-
-  return (
-    <>
-      <div className="grid-4">
-        <Kpi label="Open quotes" value={open.length} meta={`${formatLakhs(sum(open, (q) => q.total))} incl. GST`} />
-        <Kpi label="Accepted, not converted" value={accepted.length} meta={accepted.length ? 'Convert to an order or invoice' : 'Nothing waiting'} />
-        <Kpi label="Win rate" value={`${decided.length ? Math.round((won.length / decided.length) * 100) : 0}%`} meta={`${won.length} of ${decided.length} decided quotes`} />
-        <Kpi label="Expiring in 7 days" value={expiring.length} tone={expiring.length ? 'text-danger' : ''} meta="follow up with the customer" />
-      </div>
-      <List
-        tab="quotes" filters={QUOTE_FILTERS} filter={filter} heads={['Quote no.', 'Date', 'Customer', 'Items', 'Expiry', '#Total', 'Status', '']}
-        rows={quotes.filter((q) => filter === 'all' || q.display_status === filter).map(row)} empty="No quotes match this filter."
-      />
-    </>
-  );
-}
-
-// ---------- Subscriptions ----------
-
-const SUBSCRIPTION_FILTERS = [['all', 'All'], ['Active', 'Active'], ['Paused', 'Paused'], ['Expired', 'Ended'], ['Cancelled', 'Cancelled']];
-const PER_MONTH = { Weekly: 52 / 12, Monthly: 1, Quarterly: 1 / 3 };
-const PERIOD = { Weekly: 'Week', Monthly: 'Month', Quarterly: 'Quarter' };
-
-export function Subscriptions({ s: { ctx, open, close, done }, params }) {
-  const [busy, send] = useSend(done);
-  const subs = ctx.subscriptions;
-  const filter = filterFrom(params, SUBSCRIPTION_FILTERS);
-  const active = subs.filter((x) => x.status === 'Active');
-  const due = active.filter((x) => x.next_date <= ctx.today);
-  const week = active.filter((x) => x.next_date <= addDays(ctx.today, 7));
-
-  const row = (x) => {
-    const late = x.status === 'Active' && x.next_date <= ctx.today;
-    const running = ['Active', 'Paused'].includes(x.status);
-    const set = (status, word) => send(`/subscriptions/${x.id}/status`, { status }, `${x.sub_no} ${word}.`);
-    const cancel = () => open(
-      <ConfirmModal
-        title={`Cancel ${x.sub_no}?`} text={`No more invoices will be raised for ${x.customer_name}. Invoices already raised are kept.`}
-        no="Keep subscription" yes="Cancel subscription" onNo={close} onYes={() => set('Cancelled', 'cancelled')}
-      />
-    );
-    return (
-      <tr key={x.id}>
-        <td><strong>{x.sub_no}</strong>{x.notes && <Sub>{x.notes}</Sub>}</td>
-        <td>{x.customer_name}<Sub>{x.customer_state}</Sub></td>
-        <td>{x.grade} · {formatNum(x.qty, 2)} MT<Sub>@ {formatINR(x.rate)}</Sub></td>
-        <td>{PERIOD[x.frequency]}<Sub>since {formatDate(x.start_date)}</Sub></td>
-        <td className={late ? 'text-danger' : ''}>{running ? formatDate(x.next_date) : '—'}{x.end_date && <Sub>ends {formatDate(x.end_date)}</Sub>}</td>
-        <td className="num">{formatINR(x.amount)}</td>
-        <td className="num">{x.invoice_count}{x.last_invoice && <Sub>{x.last_invoice.invoice_no}</Sub>}</td>
-        <td><Status status={x.status === 'Expired' ? 'Ended' : x.status} /></td>
-        <td className="row-actions">
-          {x.status === 'Active' && (
-            <>
-              <RowButton tone={late ? 'primary' : 'outline'} disabled={busy} onClick={() => send(`/subscriptions/${x.id}/invoice`, {}, (r) => `Draft invoice ${r.invoiceNo} created. Issue it from Invoices when the tanker is loaded.`)}>Create invoice</RowButton>
-              <RowButton tone="ghost" disabled={busy} onClick={() => set('Paused', 'paused')}>Pause</RowButton>
-            </>
-          )}
-          {x.status === 'Paused' && <RowButton disabled={busy} onClick={() => set('Active', 'resumed')}>Resume</RowButton>}
-          {running && <RowButton tone="ghost" onClick={cancel}>Cancel</RowButton>}
-        </td>
-      </tr>
-    );
-  };
-
-  return (
-    <>
-      <div className="grid-4">
-        <Kpi label="Active subscriptions" value={active.length} meta={`${subs.length - active.length} paused, cancelled or ended`} />
-        <Kpi label="Billing per month" value={formatLakhs(sum(active, (x) => x.amount * PER_MONTH[x.frequency]))} meta="incl. GST, active only" />
-        <Kpi label="Committed volume" value={`${formatNum(sum(active, (x) => x.qty * PER_MONTH[x.frequency]), 1)} MT`} meta="per month" />
-        <Kpi label="Due to bill" value={due.length} tone={due.length ? 'text-danger' : ''} meta={`${week.length} due in the next 7 days`} />
-      </div>
-      <List
-        tab="subscriptions" filters={SUBSCRIPTION_FILTERS} filter={filter}
-        heads={['Subscription no.', 'Customer', 'Product', 'Bills every', 'Next bill', '#Per bill', '#Invoices', 'Status', '']}
-        rows={subs.filter((x) => filter === 'all' || x.status === filter).map(row)} empty="No subscriptions match this filter."
-      >
-        <p className="page-subtitle" style={{ marginTop: 10 }}>Create invoice raises the next bill as a draft invoice and moves the next bill date on. Stock leaves the tank when you issue that invoice.</p>
-      </List>
-    </>
-  );
-}
-
-// ---------- Sales orders ----------
-
-const ORDER_FILTERS = [['all', 'All'], ...same('Draft', 'Confirmed', 'Partially invoiced', 'Invoiced', 'Cancelled')];
-
-export function Orders({ s: { ctx, open, close, done }, params }) {
-  const navigate = useNavigate();
-  const [busy, send] = useSend(done);
-  const { orders } = ctx;
-  const filter = filterFrom(params, ORDER_FILTERS);
-  const toInvoice = orders.filter((o) => ['Confirmed', 'Partially invoiced'].includes(o.status));
-  const month = orders.filter((o) => o.order_date >= monthStart(ctx.today) && o.status !== 'Cancelled');
-
-  const row = (o) => {
-    const hasLeft = o.remaining.some((r) => r.remaining > 0);
-    const editable = ['Draft', 'Confirmed'].includes(o.status);
-    const set = (status, word) => send(`/sales-orders/${o.id}/status`, { status }, `${o.so_no} ${word}.`);
-    const cancel = () => open(
-      <ConfirmModal
-        title={`Cancel ${o.so_no}?`} text={`The order for ${o.customer_name} (${formatINR(o.total)}) will be marked cancelled. No stock has moved yet.`}
-        no="Keep order" yes="Cancel order" onNo={close} onYes={() => set('Cancelled', 'cancelled')}
-      />
-    );
-    return (
-      <tr key={o.id}>
-        <td><strong>{o.so_no}</strong></td>
-        <td>{formatDate(o.order_date)}</td>
-        <td>{o.customer_name}<Sub>{o.customer_state}</Sub></td>
-        <td>
-          {o.items.map((it) => {
-            const left = o.remaining.find((r) => r.productId === it.product_id)?.remaining;
-            const partly = left < it.qty - 1e-9 && o.status !== 'Invoiced';
-            return <div key={it.id}>{it.grade} · {formatNum(it.qty, 2)} MT @ {formatINR(it.rate)}{partly && <> <span className="page-subtitle">· {formatNum(left, 2)} MT left</span></>}</div>;
-          })}
-        </td>
-        <td>{formatDate(o.expected_date)}</td>
-        <td className="num">{formatINR(o.total)}</td>
-        <td><Status kind="order" status={o.status} /></td>
-        <td className="row-actions">
-          {hasLeft && ['Draft', 'Confirmed', 'Partially invoiced'].includes(o.status) && <RowButton tone="primary" onClick={() => navigate(`/sales/invoices/new?so=${o.id}`)}>Convert to invoice</RowButton>}
-          {hasLeft && ['Confirmed', 'Partially invoiced'].includes(o.status) && <RowButton onClick={() => navigate(`/sales/challans/new?so=${o.id}`)}>Create challan</RowButton>}
-          {o.status === 'Draft' && <RowButton disabled={busy} onClick={() => set('Confirmed', 'confirmed')}>Confirm</RowButton>}
-          {editable && <RowButton tone="ghost" onClick={() => navigate(`/sales/orders/${o.id}`)}>Edit</RowButton>}
-          {editable && !o.remaining.some((r) => r.invoiced + r.onChallan > 0) && <RowButton tone="ghost" onClick={cancel}>Cancel</RowButton>}
-        </td>
-      </tr>
-    );
-  };
-
-  return (
-    <>
-      <div className="grid-4">
-        <Kpi label="Confirmed, to invoice" value={toInvoice.length} meta={`${formatLakhs(sum(toInvoice, (o) => o.to_invoice))} incl. GST still to bill`} />
-        <Kpi label="Qty to dispatch" value={`${formatNum(sum(toInvoice, (o) => sum(o.remaining, (r) => r.remaining)), 1)} MT`} meta="across confirmed orders" />
-        <Kpi label="Orders this month" value={month.length} meta={`${formatLakhs(sum(month, (o) => o.subtotal))} before tax`} />
-        <Kpi label="Drafts" value={orders.filter((o) => o.status === 'Draft').length} meta="waiting for confirmation" />
-      </div>
-      <List
-        tab="orders" filters={ORDER_FILTERS} filter={filter} heads={['Order no.', 'Date', 'Customer', 'Items', 'Expected shipment', '#Total', 'Status', '']}
-        rows={orders.filter((o) => filter === 'all' || o.status === filter).map(row)} empty="No sales orders match this filter."
-      />
-    </>
   );
 }
 
@@ -256,10 +69,9 @@ export function Challans({ s, params }) {
     const set = (status, word) => send(`/challans/${d.id}/status`, { status }, `${d.dc_no} ${word}.`);
     return (
       <tr key={d.id}>
-        <td><strong>{d.dc_no}</strong></td>
+        <td><strong>{d.dc_no}</strong>{d.so_no && <Sub>{d.so_no}</Sub>}</td>
         <td>{formatDate(d.dc_date)}</td>
-        <td>{d.customer_name}</td>
-        <td>{d.so_no || '—'}</td>
+        <td>{d.customer_name}{shipsElsewhere(d) && <Sub>Ship to {shipPlace(d)}</Sub>}</td>
         <td>{d.vehicle_no || '—'}{d.driver && <Sub>{d.driver}</Sub>}</td>
         <td><Items items={d.items} /></td>
         <td className="num">{formatINR(d.total)}</td>
@@ -268,6 +80,7 @@ export function Challans({ s, params }) {
           {d.status === 'Draft' && <RowButton tone="primary" disabled={busy} onClick={() => (d.vehicle_no ? set('Dispatched', 'dispatched (stock deducted)') : open(<DispatchWindow s={s} challan={d} />))}>Dispatch</RowButton>}
           {d.status === 'Dispatched' && <RowButton disabled={busy} onClick={() => set('Delivered', 'marked delivered')}>Mark delivered</RowButton>}
           {['Dispatched', 'Delivered'].includes(d.status) && <RowButton tone="primary" onClick={() => navigate(`/sales/invoices/new?dc=${d.id}`)}>Convert to invoice</RowButton>}
+          {['Draft', 'Dispatched', 'Delivered'].includes(d.status) && <RowButton tone="ghost" onClick={() => open(<AddressWindow s={s} kind="challans" doc={d} />)}>Edit addresses</RowButton>}
           {d.status === 'Draft' && <RowButton tone="ghost" disabled={busy} onClick={() => set('Cancelled', 'cancelled')}>Cancel</RowButton>}
         </td>
       </tr>
@@ -283,7 +96,7 @@ export function Challans({ s, params }) {
         <Kpi label="Draft challans" value={count('Draft')} meta="waiting for loading" />
       </div>
       <List
-        tab="challans" filters={CHALLAN_FILTERS} filter={filter} heads={['Challan no.', 'Date', 'Customer', 'Sales order', 'Vehicle · driver', 'Items', '#Value', 'Status', '']}
+        tab="challans" filters={CHALLAN_FILTERS} filter={filter} heads={['Challan no.', 'Date', 'Customer', 'Vehicle · driver', 'Items', '#Value', 'Status', '']}
         rows={challans.filter((d) => filter === 'all' || d.status === filter).map(row)} empty="No delivery challans match this filter."
       />
     </>
@@ -323,7 +136,7 @@ export function Trucks({ s, params }) {
         <td><Status kind="invoice" status={t.status} /></td>
         <td className="row-actions tight">
           {t.dc_id && !goodsBilled && <RowButton tone="primary" onClick={() => navigate(`/sales/invoices/new?dc=${t.dc_id}`)}>Bill goods</RowButton>}
-          {t.dc_id && <RowButton onClick={() => navigate(`/sales/invoices/new?truck=${t.dc_id}`)}>+ HCl / water</RowButton>}
+          {t.dc_id && <RowButton onClick={() => navigate(`/sales/invoices/new?truck=${t.dc_id}`)}>+ Extra bill</RowButton>}
           {toPay && <RowButton onClick={() => open(<PaymentWindow s={s} invoice={toPay} />)}>Payment</RowButton>}
         </td>
       </tr>

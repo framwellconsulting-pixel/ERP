@@ -1,6 +1,7 @@
 // Goods coming back from a customer.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, round3, lineAmount } from './common.js';
+import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, round3, lineAmount, taxStateOf } from './common.js';
+import { withAddresses } from './addresses.js';
 import { tankSpace } from './stock.js';
 import { itemsWithProduct } from './salesItems.js';
 import { insertCreditNote } from './creditNotes.js';
@@ -32,7 +33,7 @@ export function returnableQty(invoiceId) {
 
 export function createSalesReturn(payload, { seeded = false } = {}) {
   const work = () => {
-    const inv = row('SELECT i.*, c.state AS customer_state FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = ?', [Number(payload.invoiceId)]);
+    const inv = row('SELECT * FROM invoices WHERE id = ?', [Number(payload.invoiceId)]);
     if (!inv || inv.status === 'Draft') throw new Error('Select an issued invoice to return goods against.');
     const limits = returnableQty(inv.id);
     const items = (payload.items || []).filter((it) => Number(it.qty) > 0).map((it) => {
@@ -70,7 +71,7 @@ export function createSalesReturn(payload, { seeded = false } = {}) {
     const cn = insertCreditNote({
       customerId: inv.customer_id, invoiceId: inv.id, srId, date,
       reason: `Sales return ${srNo}${payload.reason ? ': ' + payload.reason : ''}`,
-      items, customerState: inv.customer_state, createdAt: payload.createdAt
+      items, taxState: taxStateOf(withAddresses(inv)), createdAt: payload.createdAt
     });
     run('UPDATE sales_returns SET credit_note_id = ? WHERE id = ?', [cn.cnId, srId]);
     return { srId, srNo, cnId: cn.cnId, cnNo: cn.cnNo, creditTotal: cn.totals.total };

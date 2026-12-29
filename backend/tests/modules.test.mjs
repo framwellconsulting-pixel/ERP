@@ -4,15 +4,14 @@ import { initializedEnv, plantDate, snapshotOf, saveSnapshot } from './helpers/e
 
 const today = () => plantDate();
 
-test('seeds BOMs, purchase orders, customers, sales orders and invoices that follow the plant history', async () => {
+test('seeds BOMs, purchase orders, customers and invoices that follow the plant history', async () => {
   const { DB } = await initializedEnv();
-  assert.equal(DB.getBoms().length, 4);
+  assert.equal(DB.getBoms().length, 5);
   const pos = DB.getPurchaseOrders();
   assert.ok(pos.filter((p) => p.status === 'Received').length >= 10, 'past deliveries are received');
   assert.ok(pos.some((p) => ['Open', 'Partially received'].includes(p.status)), 'some orders are still open');
   const sales = DB.getSalesContext();
   assert.equal(sales.customers.length, 8);
-  assert.ok(sales.orders.some((o) => ['Confirmed', 'Partially invoiced'].includes(o.status)));
   assert.ok(sales.invoices.length > 100);
   assert.ok(sales.invoices.some((i) => i.display_status === 'Paid'));
   assert.ok(sales.invoices.some((i) => i.display_status === 'Overdue'));
@@ -47,11 +46,9 @@ test('BOM planner scales components, adds scrap, and nets off stock and open POs
 
   // A spot receipt (no PO) waiting for QC counts as incoming, not as stock.
   assert.equal(DB.planRequirements([{ bomId: rs.id, qty: 400 }]).find((r) => r.material === 'Bitumen').underQc, 0);
-  const tank = DB.getDashboardData('today').tanks.filter((t) => t.category === 'bitumen').sort((a, b) => a.current_mt - b.current_mt)[0];
   DB.saveReceipt({
     isConfirm: true, grnNo: DB.getGrnContext().nextGrnNo, lotNo: 'LOT-BIT-SPOT', material: 'Bitumen', supplierId: 2, challanNo: 'CH-S',
-    vehicleNo: 'MH-43-S', challanQty: 5, grossKg: 17000, tareKg: 12000, rate: 49000, freight: 0, tax: 0, grade: 'VG-30', tempC: 150,
-    certName: '', tankId: tank.id, remarks: ''
+    vehicleNo: 'MH-43-S', challanQty: 5, grossKg: 17000, tareKg: 12000, rate: 49000, freight: 0, tax: 0, remarks: ''
   });
   const big = DB.planRequirements([{ bomId: rs.id, qty: 400 }]).find((r) => r.material === 'Bitumen');
   assert.equal(big.underQc, 5);
@@ -70,7 +67,7 @@ test('validates and saves a new BOM with an auto number', async () => {
     name: 'SS-1 slow setting', productId: 3, outputQty: 10, description: '',
     components: [{ material: 'Bitumen', qty: 6, scrapPct: 1 }, { material: 'Emulsifier', qty: 120, scrapPct: 2 }]
   });
-  assert.equal(result.bomNo, 'BOM-00005');
+  assert.equal(result.bomNo, 'BOM-00006');
   const saved = DB.getBoms().find((b) => b.id === result.bomId);
   assert.equal(saved.components.length, 2);
   assert.ok(saved.costPerMt > 0);
@@ -91,7 +88,7 @@ test('creates POs per supplier from a plan, then a GRN against the PO line close
   const grn = DB.saveReceipt({
     isConfirm: true, grnNo: DB.getGrnContext().nextGrnNo, lotNo: 'LOT-POL-TEST', material: 'Polymer', supplierId: 3,
     challanNo: 'CH-1', vehicleNo: 'GJ-01', challanQty: 1, grossKg: 13400, tareKg: 12400, rate: 245, freight: 0, tax: 0,
-    grade: 'SBS Linear', tempC: 28, certName: '', tankId: 4, remarks: '', poItemId: polyItem.id
+    remarks: '', poItemId: polyItem.id
   });
   // Under QC: the PO line and the tank wait for the QC decision.
   let po = DB.getPurchaseOrders().find((p) => p.items.some((i) => i.id === polyItem.id));
@@ -108,27 +105,22 @@ test('creates POs per supplier from a plan, then a GRN against the PO line close
   assert.throws(() => DB.saveReceipt({
     isConfirm: true, grnNo: DB.getGrnContext().nextGrnNo, lotNo: 'LOT-X', material: 'Latex', supplierId: 5,
     challanNo: 'CH-2', vehicleNo: 'MH', challanQty: 0.5, grossKg: 12900, tareKg: 12400, rate: 42, freight: 0, tax: 0,
-    grade: 'Standard', tempC: 25, certName: '', qcResult: 'Accepted', tankId: 3, remarks: '', poItemId: acidItem.id
+    qcResult: 'Accepted', remarks: '', poItemId: acidItem.id
   }), /is for Acid/);
 });
 
-test('sales order converts to an invoice that applies GST and dispatches finished stock', async () => {
+test('a direct invoice applies GST, dispatches finished stock and is paid', async () => {
   const env = await initializedEnv();
   const { DB } = env;
-  const { soId } = DB.saveSalesOrder({
-    customerId: 2, orderDate: today(), expectedDate: today(), status: 'Confirmed',
-    items: [{ productId: 5, qty: 10, rate: 62000 }]
-  });
   const pmbBefore = DB.getDashboardData('today').tanks.find((t) => t.id === 6).current_mt;
   const inv = DB.createInvoice({
-    customerId: 2, soId, invoiceDate: today(), dueDate: today(), items: [{ productId: 5, qty: 10, rate: 62000 }], issue: true
+    customerId: 2, invoiceDate: today(), dueDate: today(), items: [{ productId: 5, qty: 10, rate: 62000 }], issue: true
   });
   // Gujarat customer -> IGST 18%
   assert.equal(inv.totals.igst, 111600);
   assert.equal(inv.totals.cgst, 0);
   assert.equal(inv.totals.total, 731600);
   assert.equal(DB.getDashboardData('today').tanks.find((t) => t.id === 6).current_mt, pmbBefore - 10);
-  assert.equal(DB.getSalesContext().orders.find((o) => o.id === soId).status, 'Invoiced');
 
   // Maharashtra customer -> CGST + SGST
   const intra = DB.computeTotals([{ qty: 1, rate: 100000 }], 'Maharashtra');
@@ -154,7 +146,7 @@ test('issuing an invoice beyond finished stock fails without side effects', asyn
   const stock = emulsion();
   assert.throws(() => DB.createInvoice({
     customerId: 1, invoiceDate: today(), dueDate: today(), items: [{ productId: 1, qty: 500, rate: 38500 }], issue: true
-  }), /Not enough finished emulsion/);
+  }), /Not enough finished Emulsion/);
   assert.equal(DB.getSalesContext().invoices.length, before);
   assert.equal(emulsion(), stock);
 
@@ -183,6 +175,8 @@ test('custom dashboards save layouts, enforce unique names, and track the defaul
   const data = reloaded.DB.getWidgetData();
   assert.equal(data.sales.aging.length, 5);
   assert.ok(data.purchases.openPos.length >= 1);
+  const old = reloaded.DB.saveDashboard({ name: 'Old widgets', widgets: [{ type: 'kpi-open-orders', size: 1 }, { type: 'kpi-diesel', size: 1 }, { type: 'kpi-overdue', size: 1 }] });
+  assert.equal(reloaded.DB.getDashboards().find((d) => d.id === old.id).widgets.length, 3, 'a layout with widgets that were removed still opens');
 });
 
 test('an incomplete demo database is rebuilt with the full demo plant', async () => {
@@ -193,38 +187,17 @@ test('an incomplete demo database is rebuilt with the full demo plant', async ()
   saveSnapshot(env, snapshot);
 
   const upgraded = await initializedEnv(env.file);
-  assert.equal(upgraded.DB.getBoms().length, 4);
+  assert.equal(upgraded.DB.getBoms().length, 5);
   assert.ok(upgraded.DB.getSalesContext().invoices.length > 100);
-  assert.equal(upgraded.DB.getDashboardData('today').tanks.length, 6);
-});
-
-test('quotes convert to a sales order or an invoice, and cannot be converted twice', async () => {
-  const { DB } = await initializedEnv();
-  const ctx = DB.getSalesContext();
-  assert.equal(ctx.quotes.length, 6);
-  const { quoteId, quoteNo } = DB.saveQuote({
-    customerId: 1, quoteDate: today(), expiryDate: today(), status: 'Sent', items: [{ productId: 2, qty: 5, rate: 39500 }]
-  });
-  assert.match(quoteNo, new RegExp(`^QT-${plantDate().slice(0, 4)}-`));
-  DB.setQuoteStatus(quoteId, 'Accepted');
-  const so = DB.convertQuoteToOrder(quoteId);
-  const quote = DB.getSalesContext().quotes.find((q) => q.id === quoteId);
-  assert.equal(quote.status, 'Converted');
-  assert.equal(quote.converted_to, so.soNo);
-  assert.throws(() => DB.convertQuoteToOrder(quoteId), /already been converted/);
-
-  const q2 = DB.saveQuote({ customerId: 1, quoteDate: today(), expiryDate: today(), items: [{ productId: 1, qty: 2, rate: 38500 }] });
-  const inv = DB.createInvoice({ customerId: 1, quoteId: q2.quoteId, invoiceDate: today(), dueDate: today(), items: [{ productId: 1, qty: 2, rate: 38500 }], issue: false });
-  assert.equal(DB.getSalesContext().quotes.find((q) => q.id === q2.quoteId).converted_to, inv.invoiceNo);
+  assert.equal(upgraded.DB.getDashboardData('today').tanks.length, 8);
 });
 
 test('a delivery challan dispatches stock once; its invoice does not deduct again', async () => {
   const { DB } = await initializedEnv();
   const tank = () => DB.getDashboardData('today').tanks.find((t) => t.id === 6).current_mt;
-  const { soId } = DB.saveSalesOrder({ customerId: 2, orderDate: today(), expectedDate: today(), status: 'Confirmed', items: [{ productId: 5, qty: 8, rate: 62000 }] });
-  assert.throws(() => DB.saveChallan({ customerId: 2, soId, dcDate: today(), dispatch: true, items: [{ productId: 5, qty: 8, rate: 62000 }] }), /vehicle/);
+  assert.throws(() => DB.saveChallan({ customerId: 2, dcDate: today(), dispatch: true, items: [{ productId: 5, qty: 8, rate: 62000 }] }), /vehicle/);
   const before = tank();
-  const dc = DB.saveChallan({ customerId: 2, soId, dcDate: today(), vehicleNo: 'GJ-01-AA-1', dispatch: true, items: [{ productId: 5, qty: 8, rate: 62000 }] });
+  const dc = DB.saveChallan({ customerId: 2, dcDate: today(), vehicleNo: 'GJ-01-AA-1', dispatch: true, items: [{ productId: 5, qty: 8, rate: 62000 }] });
   assert.equal(tank(), before - 8);
 
   // Quantity in the payload is ignored: the invoice bills what was dispatched, at the adjusted rate.
@@ -233,7 +206,6 @@ test('a delivery challan dispatches stock once; its invoice does not deduct agai
   assert.equal(inv.totals.subtotal, 8 * 61000);
   const ctx = DB.getSalesContext();
   assert.equal(ctx.challans.find((d) => d.id === dc.dcId).status, 'Invoiced');
-  assert.equal(ctx.orders.find((o) => o.id === soId).status, 'Invoiced');
   assert.throws(() => DB.createInvoice({ customerId: 2, dcId: dc.dcId, invoiceDate: today(), dueDate: today(), items: [], issue: true }), /already invoiced/);
 
   // A draft challan can be dispatched later, or cancelled; a dispatched one cannot be cancelled.
@@ -267,25 +239,6 @@ test('a sales return restocks, creates a GST credit note, and the credit can be 
   // Manual credit note for an inter-state customer uses IGST
   const manual = DB.saveCreditNote({ customerId: 2, amount: 10000, reason: 'Rate difference' });
   assert.equal(manual.totals.igst, 1800);
-});
-
-test('partial dispatch leaves the sales order open with the remaining quantity', async () => {
-  const { DB } = await initializedEnv();
-  const { soId } = DB.saveSalesOrder({
-    customerId: 3, orderDate: today(), expectedDate: today(), status: 'Confirmed',
-    items: [{ productId: 1, qty: 12, rate: 38500 }, { productId: 3, qty: 4, rate: 37800 }]
-  });
-  const dc = DB.saveChallan({ customerId: 3, soId, dcDate: today(), vehicleNo: 'MH-08', dispatch: true, items: [{ productId: 1, qty: 5, rate: 38500 }] });
-  DB.createInvoice({ customerId: 3, dcId: dc.dcId, invoiceDate: today(), dueDate: today(), items: [], issue: true });
-  let so = DB.getSalesContext().orders.find((o) => o.id === soId);
-  assert.equal(so.status, 'Partially invoiced');
-  assert.deepEqual(Array.from(so.remaining, (r) => r.remaining), [7, 4]);
-
-  // Invoicing the rest directly closes the order
-  DB.createInvoice({ customerId: 3, soId, invoiceDate: today(), dueDate: today(), issue: true,
-    items: [{ productId: 1, qty: 7, rate: 38500 }, { productId: 3, qty: 4, rate: 37800 }] });
-  so = DB.getSalesContext().orders.find((o) => o.id === soId);
-  assert.equal(so.status, 'Invoiced');
 });
 
 test('subscriptions bill on schedule as draft invoices and can be paused or cancelled', async () => {

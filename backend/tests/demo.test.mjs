@@ -7,7 +7,7 @@ const todayIso = () => plantDate();
 
 test('raw material tanks hold exactly their QC-accepted lots', async () => {
   const { tables } = snapshotOf(await initializedEnv());
-  tables.tanks.filter((t) => ['bitumen', 'chemical', 'polymer'].includes(t.category)).forEach((t) => {
+  tables.tanks.filter((t) => ['bitumen', 'chemical', 'polymer', 'diesel'].includes(t.category)).forEach((t) => {
     const lots = tables.raw_material_lots.filter((l) => l.tank_id === t.id && l.qc_status === 'Accepted');
     near(t.current_mt, lots.reduce((s, l) => s + (l.unit === 'MT' ? l.remaining_qty : l.remaining_qty / 1000), 0), t.name);
   });
@@ -16,7 +16,7 @@ test('raw material tanks hold exactly their QC-accepted lots', async () => {
 test('finished tanks hold what QC passed minus what was dispatched', async () => {
   const { tables } = snapshotOf(await initializedEnv());
   const category = Object.fromEntries(tables.products.map((p) => [p.id, p.tank_category]));
-  ['finished_emulsion', 'finished_pmb'].forEach((cat) => {
+  ['finished_emulsion', 'finished_pmb', 'finished_polymer'].forEach((cat) => {
     const tankIds = tables.tanks.filter((t) => t.category === cat).map((t) => t.id);
     const produced = tables.production_batches.filter((b) => b.status === 'Done' && tankIds.includes(b.output_tank_id))
       .reduce((s, b) => s + b.finished_qty_mt, 0);
