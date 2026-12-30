@@ -2,7 +2,7 @@
 # Tests the ERP and puts it online on Cloudflare. Run it in Git Bash, from any folder:
 #   ./deploy.sh              tests, build, deploy, then checks that the site answers
 #   ./deploy.sh --check      the same without putting anything online
-#   ./deploy.sh --tested     only build and deploy, right after --check (used by .github/workflows/deploy.yml)
+#   ./deploy.sh --tested     only build and deploy, right after --check (used by the build on Cloudflare)
 # Any failed step stops it, and what is online stays as it was. The online database is never touched by a deployment.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -22,7 +22,6 @@ trap 'rm -f "$log"' EXIT
 if [ "${1:-}" != --check ]; then
   step 'Cloudflare sign-in'
   # On a build server, CLOUDFLARE_API_TOKEN takes the place of signing in.
-  [ -z "${CI:-}" ] || [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || stop 'The secret CLOUDFLARE_API_TOKEN is not set in the GitHub repository.'
   cf auth whoami > "$log" 2>&1 || true
   grep -q '"authenticated": *true' "$log" || stop 'You are not signed in. Run "npx cf auth login" once, then try again.'
   echo 'Signed in.'

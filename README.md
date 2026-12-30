@@ -76,12 +76,9 @@ If a step fails, it stops and the site stays as it was. `./deploy.sh --check` do
 
 ### Automatically, on every push
 
-`.github/workflows/deploy.yml` runs the tests on GitHub for each push to `frontend-backend`, and puts the site online only if they pass. A pull request is tested, never put online. It needs a key once:
+Cloudflare is connected to this repository. Each push to `frontend-backend` is tested there, and goes online only if the tests pass. See the builds and their output in the Cloudflare dashboard: **Workers & Pages > plant-erp**, on the **Deployments** tab.
 
-1. In the Cloudflare dashboard, open **Manage account > Account API tokens** and create a token from **Edit Cloudflare Workers**, limited to this account.
-2. In the GitHub repository, open **Settings > Secrets and variables > Actions** and add two secrets: `CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`.
-
-The result is in the **Actions** tab, which also has a **Run workflow** button once the file is on the main branch.
+The settings are under **Settings > Build**: build command `bash deploy.sh --check`, deploy command `bash deploy.sh --tested`, preview builds off.
 
 The online version starts with an empty database and the six demo accounts above. **Their password is public, so do not enter real business data there.** `cloudflare/` holds only what differs from the normal server: the database, the uploaded files and the error log. Cloudflare keeps 30 days of history of the database, but the ERP has no command yet to go back to an earlier moment.
 
