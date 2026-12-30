@@ -1,6 +1,6 @@
 // Subscriptions: a fixed quantity billed on a repeating schedule.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { nowStamp, nextDocNo, checkDate, computeTotals } from './common.js';
+import { MAX, checkDate, checkNumber, computeTotals, fieldText, nextDocNo, nowStamp, round2, round3 } from './common.js';
 import { insertInvoiceRow } from './invoices.js';
 import { isProduct } from './products.js';
 
@@ -41,11 +41,11 @@ export function saveSubscription(payload) {
     const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
     if (!customer) throw new Error('Select a customer for this subscription.');
     if (!isProduct(payload.productId)) throw new Error('Select a product.');
-    const qty = Number(payload.qty);
-    const rate = Number(payload.rate);
+    const qty = round3(checkNumber(payload.qty, 'The quantity', MAX.goodsMt));
+    const rate = round2(checkNumber(payload.rate, 'The rate', MAX.rate));
     if (!(qty > 0)) throw new Error('Quantity per billing must be more than 0 MT.');
     if (!(rate > 0)) throw new Error('Rate must be more than ₹ 0.');
-    if (!SUB_FREQUENCIES[payload.frequency]) throw new Error('Choose how often to bill: weekly, monthly or quarterly.');
+    if (!Object.hasOwn(SUB_FREQUENCIES, payload.frequency || '')) throw new Error('Choose how often to bill: weekly, monthly or quarterly.');
     checkDate(payload.startDate, 'start date');
     if (payload.endDate) checkDate(payload.endDate, 'end date');
     if (payload.endDate && payload.endDate < payload.startDate) throw new Error('End date cannot be before the start date.');
@@ -53,7 +53,7 @@ export function saveSubscription(payload) {
     run(`INSERT INTO subscriptions (sub_no, customer_id, product_id, qty, rate, frequency, start_date, next_date, end_date, status, notes, created_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       [subNo, customer.id, Number(payload.productId), qty, rate, payload.frequency, payload.startDate, payload.startDate,
-        payload.endDate || '', 'Active', payload.notes || '', payload.createdAt || nowStamp()]);
+        payload.endDate || '', 'Active', fieldText(payload.notes, 'The notes', 300), payload.createdAt || nowStamp()]);
     return { subscriptionId: row('SELECT last_insert_rowid() AS id').id, subNo };
   });
 }
@@ -63,7 +63,8 @@ export function setSubscriptionStatus(id, status) {
     const sub = row('SELECT * FROM subscriptions WHERE id = ?', [Number(id)]);
     if (!sub) throw new Error('Subscription not found.');
     const allowed = { Paused: ['Active'], Active: ['Paused'], Cancelled: ['Active', 'Paused'] };
-    if (!allowed[status] || !allowed[status].includes(sub.status)) throw new Error(`Cannot change a ${sub.status.toLowerCase()} subscription to ${status.toLowerCase()}.`);
+    if (!Object.hasOwn(allowed, status || '')) throw new Error('Unknown subscription status.');
+    if (!allowed[status].includes(sub.status)) throw new Error(`Cannot change ${sub.sub_no} from ${sub.status.toLowerCase()} to ${status.toLowerCase()}.`);
     run('UPDATE subscriptions SET status = ? WHERE id = ?', [status, sub.id]);
     return { ok: true };
   });

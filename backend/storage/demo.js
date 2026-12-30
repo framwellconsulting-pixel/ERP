@@ -651,7 +651,7 @@ const ALL_TABLES = [
   'qc_requests', 'dashboards', 'subscriptions', 'credit_notes', 'sr_items', 'sales_returns', 'dc_items', 'delivery_challans',
   'quote_items', 'quotes', 'payments', 'invoice_items', 'invoices', 'so_items', 'sales_orders', 'customers', 'po_items',
   'purchase_orders', 'bom_components', 'boms', 'products', 'batch_materials', 'batch_containers', 'production_batches', 'goods_receipts',
-  'raw_material_lots', 'suppliers', 'tanks', 'daily_metrics', 'summary_stats'
+  'raw_material_lots', 'suppliers', 'tanks', 'daily_metrics', 'summary_stats', 'saved_requests'
 ];
 
 export function rebuildDemo() {

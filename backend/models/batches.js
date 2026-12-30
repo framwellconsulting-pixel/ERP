@@ -1,6 +1,6 @@
 // Production batches.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { QC_TAG, MATERIALS, batchInputKg, materialInfo, lineInfo, readOutput, round2, qtyText, nowStamp, nextDocNo, yearly } from './common.js';
+import { QC_TAG, MATERIALS, MAX, checkNumber, fieldText, batchInputKg, materialInfo, lineInfo, readOutput, round2, qtyText, nowStamp, nextDocNo, yearly } from './common.js';
 import { tankSpace, spaceError, oldestLot, fifoDraw } from './stock.js';
 import { insertQcRequest } from './qc.js';
 import { checkMayFinish } from './corrections.js';
@@ -8,7 +8,8 @@ import { containersOf, saveContainers, usedSizes, withContainers } from './conta
 
 const nextBatchNo = () => nextDocNo('production_batches', 'batch_no', yearly('B'), 1242);
 
-export function getBatchContext(line, draftId) {
+export function getBatchContext(asked, draftId) {
+  const line = String(asked);
   const tanks = rows('SELECT * FROM tanks ORDER BY id');
   // Every open draft, then the last five submitted batches.
   const recentEntries = rows("SELECT * FROM production_batches WHERE line = ? AND status = 'Draft' ORDER BY id DESC", [line])
@@ -43,14 +44,13 @@ function checkBatch(payload) {
   }
   const byMaterial = {};
   (payload.items || []).forEach((item) => {
-    const qty = Number(item.qty) || 0;
+    const qty = checkNumber(item.qty, `The quantity of ${item.material || 'the material'}`, MAX.orderQty);
     if (qty === 0) return;
-    const name = String(item.material || '').trim();
+    const name = fieldText(item.material, 'The material', 60);
     if (!name) throw new Error('One row has a quantity but no material. Choose the material or clear the quantity.');
     const info = MATERIALS.find((m) => m.name.toLowerCase() === name.toLowerCase());
     if (!info) throw new Error(`"${name}" is not in the material list.`);
     if (info.name === 'Bitumen') throw new Error('Enter bitumen in the "Bitumen qty" field, not as an additive.');
-    if (qty < 0) throw new Error(`The quantity of ${info.name} cannot be negative.`);
     if (item.unit && item.unit !== info.unit) throw new Error(`${info.name} is kept in ${info.unit}. Enter its quantity in ${info.unit}.`);
     const entry = byMaterial[info.name] || (byMaterial[info.name] = { material: info.name, unit: info.unit, qty: 0, lotNo: item.lotNo });
     entry.qty += qty;
@@ -65,6 +65,35 @@ function checkBatch(payload) {
   return { items, yieldPct: round2((finishedQty * 100000) / inputKg) };
 }
 
+// The readings and remarks, for a draft too. A blank reading is 0.
+function readingsOf(sent) {
+  const time = (value, what) => {
+    const text = fieldText(value, what, 20);
+    if (sent.isSubmit && text && !/^([01]?\d|2[0-3])[:.][0-5]\d$/.test(text)) throw new Error(`${what} must be a time such as 14:30, or left empty.`);
+    return text;
+  };
+  const figure = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0); // a preview: the server works out the cost of a submitted batch
+  return {
+    grade: fieldText(sent.grade, 'The grade', 80),
+    bitumenQty: checkNumber(sent.bitumenQty, 'The bitumen quantity', MAX.goodsMt),
+    bitumenTemp: checkNumber(sent.bitumenTemp, 'The bitumen temperature', MAX.tempC),
+    soapPh: checkNumber(sent.soapPh, 'The soap solution pH', MAX.ph),
+    blendTemp: checkNumber(sent.blendTemp, 'The blending temperature', MAX.tempC),
+    mixTime: checkNumber(sent.mixTime, 'The mixing time in minutes', MAX.minutes),
+    startTime: time(sent.startTime, 'The start time'),
+    endTime: time(sent.endTime, 'The end time'),
+    remarks: fieldText(sent.remarks, 'The remarks', 500),
+    outputTankId: Number(sent.outputTankId) || null,
+    bitumenTankId: Number(sent.bitumenTankId) || null,
+    totalCost: figure(sent.totalCost), costPerMt: figure(sent.costPerMt), bitumenRate: figure(sent.bitumenRate), bitumenCost: figure(sent.bitumenCost)
+  };
+}
+
+const draftItems = (items) => (items || []).map((it) => ({
+  material: fieldText(it.material, 'The material', 60), lotNo: fieldText(it.lotNo, 'The lot number', 60), unit: fieldText(it.unit, 'The unit', 10),
+  qty: checkNumber(it.qty, 'The quantity of a material', MAX.orderQty), rate: Number(it.rate) || 0, cost: Number(it.cost) || 0
+}));
+
 // An older draft holds a quantity but no containers. It stays until containers replace it.
 function oldDraftQty(draftId) {
   const draft = row('SELECT finished_qty_mt FROM production_batches WHERE id = ?', [draftId]);
@@ -77,7 +106,7 @@ export function saveBatch(sent) {
   if (!Array.isArray(typed) || typed.some((c) => !c || typeof c !== 'object')) throw new Error('The output must be a list of container sizes and counts.');
   // The finished quantity is what the containers add up to, whatever total the browser sends.
   const filled = readOutput(typed);
-  const payload = { ...sent, finishedQty: filled.finishedQty, outputError: filled.error };
+  const payload = { ...sent, ...readingsOf(sent), finishedQty: filled.finishedQty, outputError: filled.error };
   const stamp = nowStamp();
   // A submitted batch waits for QC: finished goods reach the output tank only on QC approval.
   const status = payload.isSubmit ? QC_TAG : 'Draft';
@@ -86,7 +115,7 @@ export function saveBatch(sent) {
     const draftId = payload.draftId ? Number(payload.draftId) : null;
     let batchId = draftId;
     let draft = null;
-    const checked = payload.isSubmit ? checkBatch(payload) : { items: payload.items || [], yieldPct: Number(payload.yieldPct) || 0 };
+    const checked = payload.isSubmit ? checkBatch(payload) : { items: draftItems(payload.items), yieldPct: 0 };
 
     if (draftId) {
       if (!payload.isSubmit) payload.finishedQty = payload.finishedQty || oldDraftQty(draftId);

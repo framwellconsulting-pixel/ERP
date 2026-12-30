@@ -2,7 +2,7 @@
 // Every rule is written against rows / row / run / transaction, so changing the database means changing this file.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, backup } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
 let database = null;
 
@@ -24,9 +24,6 @@ export function closeDatabase() {
   if (database) database.close();
   database = null;
 }
-
-// A safe copy while the server is running. Copying the file by hand could miss the newest saves.
-export const backupTo = (file) => backup(database, file);
 
 // SQLite has no true/false and no "undefined": a field the form did not send is stored as empty.
 const clean = (params) => params.map((p) => (p === undefined ? null : typeof p === 'boolean' ? Number(p) : p));
@@ -64,7 +61,7 @@ export function transaction(action) {
     exec('COMMIT');
     return result;
   } catch (err) {
-    exec('ROLLBACK');
+    if (database.isTransaction) exec('ROLLBACK'); // a full disk may have undone it already
     throw err;
   } finally {
     inTransaction = false;

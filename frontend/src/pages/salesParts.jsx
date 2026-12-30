@@ -6,7 +6,6 @@ import { formatMt } from '../format.js';
 import { Badge, Chips, EmptyRow, Field } from '../ui.jsx';
 
 export const TERMS = [[0, 'Due on receipt'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']];
-export const PAYMENT_MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'];
 
 const TONES = {
   document: {

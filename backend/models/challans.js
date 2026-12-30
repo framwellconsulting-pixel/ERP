@@ -1,8 +1,8 @@
 // Delivery challans: goods leaving the plant.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, lineAmount } from './common.js';
+import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, fieldText, round2, lineAmount } from './common.js';
 import { customerAddresses, sentAddresses, withAddresses } from './addresses.js';
-import { productsOf, itemsWithProduct, cleanDocItems, checkOneRate, applyStockDeduction } from './salesItems.js';
+import { documentText, productsOf, itemsWithProduct, cleanDocItems, checkOneRate, applyStockDeduction } from './salesItems.js';
 
 // so_no: challans from before sales orders were removed still show their order number.
 export function getChallans() {
@@ -17,6 +17,7 @@ function insertChallanRow(payload, { deductStock }) {
   const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
   if (!customer) throw new Error('Select a customer for this delivery challan.');
   const items = cleanDocItems(payload.items);
+  const { vehicleNo, driver, notes } = documentText(payload);
   checkOneRate(items);
   const { bill_to: billTo, ship_to: shipTo } = payload.billTo || payload.shipTo ? sentAddresses(payload) : customerAddresses(customer);
   if (deductStock) applyStockDeduction(items, productsOf(items));
@@ -24,8 +25,8 @@ function insertChallanRow(payload, { deductStock }) {
   const total = round2(items.reduce((s, it) => s + lineAmount(it), 0));
   run(`INSERT INTO delivery_challans (dc_no, customer_id, dc_date, vehicle_no, driver, status, notes, total, bill_to, ship_to, created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    [dcNo, customer.id, payload.dcDate, payload.vehicleNo || '', payload.driver || '',
-      payload.status, payload.notes || '', total, JSON.stringify(billTo), JSON.stringify(shipTo), payload.createdAt || nowStamp()]);
+    [dcNo, customer.id, payload.dcDate, vehicleNo, driver,
+      payload.status, notes, total, JSON.stringify(billTo), JSON.stringify(shipTo), payload.createdAt || nowStamp()]);
   const dcId = row('SELECT last_insert_rowid() AS id').id;
   items.forEach((it) => run('INSERT INTO dc_items (dc_id, product_id, qty, rate, amount) VALUES (?,?,?,?,?)',
     [dcId, it.productId, it.qty, it.rate, lineAmount(it)]));
@@ -48,7 +49,7 @@ export function setChallanStatus(id, status, { vehicleNo } = {}) {
     if (!dc) throw new Error('Delivery challan not found.');
     if (status === 'Dispatched') {
       if (dc.status !== 'Draft') throw new Error('Only draft challans can be dispatched.');
-      const vehicle = String(vehicleNo || dc.vehicle_no || '').trim();
+      const vehicle = fieldText(vehicleNo || dc.vehicle_no, 'The vehicle number', 30);
       if (!vehicle) throw new Error('Enter the vehicle / tanker number before dispatching.');
       const items = rows('SELECT product_id AS productId, qty FROM dc_items WHERE dc_id = ?', [dc.id]);
       applyStockDeduction(items, productsOf(items));

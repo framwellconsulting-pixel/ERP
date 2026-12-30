@@ -2,6 +2,19 @@
 
 export const COMPANY_STATE = 'Maharashtra';
 export const GST_RATE = 0.18;
+export const PAYMENT_MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'];
+// The most one entry can hold. Far above anything the plant does: a larger figure is a typing mistake.
+export const MAX = {
+  rate: 1e7, // ₹ per MT, kg, L, …
+  charges: 1e8, // ₹ freight or tax on one load
+  amount: 1e9, // ₹ on one credit note
+  goodsMt: 1000, // MT on one line of a sales document, or in one batch
+  otherQty: 1e6, // kg, L, … of an item that is only billed
+  orderMt: 1e4, // MT on one line of a purchase order or recipe
+  orderQty: 1e7, // the same for kg and litres
+  truckKg: 2e5, // weight on the weighbridge, or litres in a tanker
+  tempC: 400, ph: 14, minutes: 2880
+};
 // What an item that is only billed (HCl, water, …) can be counted in.
 export const ITEM_UNITS = ['kg', 'L', 'MT', 'KL', 'Nos', 'Hour', 'Trip'];
 // The first two digits of a GSTIN are the state code.

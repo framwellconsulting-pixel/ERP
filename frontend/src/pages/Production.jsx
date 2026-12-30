@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { LINES, MATERIALS, batchInputKg, lineInfo, materialInfo, readOutput } from '../../../shared/plant.js';
 import { post, url, useAction, useApi } from '../api.js';
 import { containersText, exactQty, formatINR, formatMoney, formatMt, formatNum, num } from '../format.js';
+import { KeptEntry, useKept } from '../kept.jsx';
 import { isManager, useSession } from '../session.js';
 import { Badge, Field, Loaded, PageHeader, percentOf, toast } from '../ui.jsx';
 import { CorrectionNote, LockedEntry } from './corrections.jsx';
@@ -81,6 +82,7 @@ function Batch({ data, line, blank }) {
   const setup = SETUP[line];
   const { name, output, soap } = lineInfo(line);
   const [form, setForm] = useState(() => startForm(data, line));
+  const kept = useKept(`batch ${line} ${draft?.id ?? 'new'}`, form, setForm);
   const [busy, run] = useAction({ once: true, onError: (err) => toast(`Batch was not saved: ${err.message}`, 'error') });
   const bind = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
   const setRow = (id, change) => setForm({ ...form, rows: form.rows.map((r) => (r.id === id ? { ...r, ...change } : r)) });
@@ -138,6 +140,7 @@ function Batch({ data, line, blank }) {
       containers: form.containers.map(({ capacityKg, count }) => ({ capacityKg, count })), startTime, endTime, remarks: form.remarks.trim(), totalCost, costPerMt, bitumenLotNo: bitumenLot.lotNo, bitumenRate: bitumenLot.rate, bitumenCost,
       items: used.map(({ material, lotNo, qty, unit, rate, cost }) => ({ material, lotNo, qty, unit, rate, cost }))
     });
+    kept.clear();
     toast(isSubmit ? `${saved.batchNo} sent to QC (${saved.qcNo}). Raw material is deducted; finished stock is added once QC approves.` : `${saved.batchNo} saved as draft.`, 'success');
     blank(line);
   });
@@ -147,6 +150,7 @@ function Batch({ data, line, blank }) {
   return (
     <div className="workspace-split">
       <div className="card">
+        <KeptEntry kept={kept} />
         {draft?.reopened_by && <CorrectionNote draft={draft} isBatch />}
         {/* No submit button in here: with one, Enter in any field would send a half-entered batch to QC. */}
         <form id="batch-form" onSubmit={(e) => { e.preventDefault(); save(true); }}>
@@ -240,7 +244,7 @@ function Batch({ data, line, blank }) {
               <Field label="Start – End time"><input type="text" id="b-time" placeholder="hh:mm – hh:mm" {...bind('time')} /></Field>
               <Field label={setup.qcLabel}><input type="text" id="b-qc-note" value="Sent to QC on submit" readOnly /></Field>
             </div>
-            <Field label="Remarks" style={gap}><textarea id="b-remarks" rows={2} placeholder="Optional shift / process remarks" {...bind('remarks')} /></Field>
+            <Field label="Remarks" style={gap}><textarea id="b-remarks" rows={2} maxLength={500} placeholder="Optional shift / process remarks" {...bind('remarks')} /></Field>
           </div>
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { MATERIALS, addDays, materialInfo } from '../../../shared/plant.js';
 import { post, useAction } from '../api.js';
 import { formatDate, formatINR, formatLakhs, formatNum, num, today } from '../format.js';
+import { KeptEntry, useKept } from '../kept.jsx';
 import { Badge, Chips, ConfirmModal, EmptyRow, Field, Kpi, Loaded, Modal, Progress, toast } from '../ui.jsx';
 
 export const isOpen = (po) => ['Open', 'Partially received'].includes(po.status);
@@ -112,6 +113,9 @@ function NewOrder({ suppliers, rates, onClose }) {
   const [expectedDate, setExpectedDate] = useState(addDays(today(), 5));
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState([newLine(1)]);
+  const kept = useKept('purchase order', { supplierId, expectedDate, notes, lines }, (old) => {
+    setSupplierId(old.supplierId); setExpectedDate(old.expectedDate); setNotes(old.notes); setLines(old.lines);
+  });
   const [busy, run] = useAction({ once: true });
   const setLine = (id, change) => setLines((l) => l.map((line) => (line.id === id ? { ...line, ...change } : line)));
   const amount = (line) => num(line.qty) * num(line.rate);
@@ -123,6 +127,7 @@ function NewOrder({ suppliers, rates, onClose }) {
         lines: lines.map((l) => ({ material: l.material, qty: num(l.qty), rate: num(l.rate), supplierId: Number(supplierId) })),
         meta: { expectedDate, notes: notes.trim(), source: 'Manual' }
       });
+      kept.clear();
       toast(`${po.poNo} created.`, 'success');
       onClose();
       navigate('/purchases/orders');
@@ -132,6 +137,7 @@ function NewOrder({ suppliers, rates, onClose }) {
   return (
     <Modal title="New purchase order" onClose={onClose}>
       <form id="po-form" onSubmit={save}>
+        <KeptEntry kept={kept} />
         <div className="form-grid-2">
           <Field label="Supplier">
             <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
@@ -160,10 +166,10 @@ function NewOrder({ suppliers, rates, onClose }) {
           </table>
         </div>
         <button type="button" className="btn btn-link" onClick={() => setLines([...lines, newLine(Math.max(...lines.map((l) => l.id)) + 1)])}>+ Add material</button>
-        <Field label="Notes" style={{ marginTop: 10 }}><input type="text" placeholder="Optional: delivery instructions, grade, etc." value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        <Field label="Notes" style={{ marginTop: 10 }}><input type="text" maxLength={300} placeholder="Optional: delivery instructions, grade, etc." value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         <div className="doc-total-row"><span>Total</span><strong>{formatINR(lines.reduce((s, l) => s + amount(l), 0))}</strong></div>
         <div className="modal-actions">
-          <button type="button" className="btn btn-outline" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-outline" onClick={() => { kept.clear(); onClose(); }}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={busy}>Create purchase order</button>
         </div>
       </form>

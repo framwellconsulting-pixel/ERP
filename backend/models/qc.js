@@ -1,6 +1,6 @@
 // Quality control: receipts and batches wait here until QC approves or rejects them.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { MANAGERS, QC_TAG, materialInfo, nowStamp, nextDocNo, ownQty, tankText, yearly } from './common.js';
+import { MANAGERS, QC_TAG, fieldText, materialInfo, nowStamp, nextDocNo, ownQty, tankText, yearly } from './common.js';
 import { refreshPoStatus } from './purchaseOrders.js';
 import { withContainers } from './containers.js';
 
@@ -71,7 +71,7 @@ export function decideQc(payload) {
     if (req.status !== 'Pending') throw new Error(`${req.qc_no} has already been ${req.status.toLowerCase()}.`);
     const decision = payload.decision;
     if (!['Approved', 'Rejected'].includes(decision)) throw new Error('Choose approve or reject.');
-    const remarks = String(payload.remarks || '').trim();
+    const remarks = fieldText(payload.remarks, 'The QC remarks', 2000);
     if (!remarks) throw new Error('Enter QC remarks. The item stays under QC until remarks and a QC file are added.');
     const fileName = String(payload.fileName || '').trim();
     if (!fileName) throw new Error('Attach the QC report file. The item stays under QC until remarks and a QC file are added.');

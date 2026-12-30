@@ -1,7 +1,10 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { ROLE_NAMES } from '../../shared/plant.js';
 import { get, post, whenSignedOut } from './api.js';
+import { setSender, tellBack, useConnection, whenBack } from './connection.js';
+import { clockTime } from './format.js';
+import { forgetKept } from './kept.jsx';
 import { SessionContext, canOpen, homePage, isManager, seesPurchasePrices } from './session.js';
 import { PageFault, Toasts, toast } from './ui.jsx';
 import Login from './pages/Login.jsx';
@@ -19,12 +22,23 @@ const MENU = [
 export default function App() {
   const [me, setMe] = useState(null); // { user, demo }
   const [fault, setFault] = useState(null);
+  const [ended, setEnded] = useState(false); // the sign-in ran out: the page stays, with the sign-in over it
   const signOut = useCallback(() => setMe((m) => m && { ...m, user: null }), []);
+  const signIn = (user) => {
+    setSender(user.email);
+    setMe((m) => ({ ...m, user })); // someone else gets a fresh page: Shell has their email as its key
+    setEnded(false);
+    tellBack();
+  };
 
   useEffect(() => {
-    whenSignedOut(signOut);
-    get('/me').then(setMe, setFault);
-  }, [signOut]);
+    whenSignedOut(() => setEnded(true));
+    const load = () => get('/me').then((answer) => { setSender(answer.user?.email); setMe(answer); }, setFault);
+    load();
+    return whenBack(() => { if (!loaded.current) load(); });
+  }, []);
+  const loaded = useRef(false);
+  useEffect(() => { loaded.current = Boolean(me); }, [me]);
 
   if (!me) {
     return (
@@ -38,10 +52,36 @@ export default function App() {
   }
   return (
     <>
-      {me.user ? <Shell key={me.user.email} user={me.user} demo={me.demo} onSignOut={signOut} /> : <Login demo={me.demo} onSignIn={(user) => setMe((m) => ({ ...m, user }))} />}
+      {me.user ? <div className="behind-login" inert={ended}><Shell key={me.user.email} user={me.user} demo={me.demo} onSignOut={signOut} /></div> : <Login demo={me.demo} onSignIn={signIn} />}
+      {me.user && ended && <div className="login-over"><Login demo={me.demo} onSignIn={signIn} ended={me.user} /></div>}
       <Toasts />
+      <ConnectionBar />
     </>
   );
+}
+
+function ConnectionBar() {
+  const state = useConnection();
+  if (state === 'ok') return null;
+  return (
+    <div className={`connection-bar ${state}`} role="alert">
+      {state === 'down' ? 'No connection to the server. Keep this page open: what you typed is still here. Trying again…' : 'Still saving. The connection is slow, please wait.'}
+    </div>
+  );
+}
+
+/** For the Manager and the Owner, on a server with real data. */
+function BackupNote() {
+  const [status, setStatus] = useState(null);
+  useEffect(() => {
+    const load = () => get('/backups').then(setStatus, () => {});
+    load();
+    const timer = setInterval(load, 3600000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!status?.on) return null;
+  const when = status.at ? `${new Date(status.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })}, ${clockTime(new Date(status.at)).slice(0, 5)}` : 'none yet';
+  return <div className={status.late ? 'form-error' : 'page-subtitle'} id="backup-note" role={status.late ? 'alert' : undefined}>Last backup: {when}{status.late && '. Backups are not working: tell the person who looks after this ERP.'}</div>;
 }
 
 function Shell({ user, demo, onSignOut }) {
@@ -63,7 +103,8 @@ function Shell({ user, demo, onSignOut }) {
   const session = useMemo(() => ({ user, memory: {}, refreshCounts, resets }), [user, refreshCounts, resets]);
 
   const leave = async () => {
-    await post('/logout').catch(() => {});
+    try { await post('/logout'); } catch (err) { toast(`You are still signed in. ${err.message}`, 'error'); return; }
+    forgetKept();
     navigate('/');
     onSignOut();
   };
@@ -71,6 +112,7 @@ function Shell({ user, demo, onSignOut }) {
     if (!window.confirm('Reset the demo? This discards the changes everyone has made and rebuilds the sample plant history up to today.')) return;
     try {
       await post('/demo/reset');
+      forgetKept();
       setResets((n) => n + 1);
       navigate(homePage(user));
       toast('Demo data rebuilt: plant history now runs up to today', 'success');
@@ -116,7 +158,7 @@ function Shell({ user, demo, onSignOut }) {
                 </button>
               ))}
             </nav>
-            <div className="sidebar-footer"><div className="db-badge"><span className="dot-online" /> Plant database{demo ? ' (demo data)' : ''}</div></div>
+            <div className="sidebar-footer"><div className="db-badge"><span className="dot-online" /> Plant database{demo ? ' (demo data)' : ''}</div>{!demo && isManager(user) && <BackupNote />}</div>
           </aside>
 
           <main id="main-content" className="main-content" data-path={pathname} key={resets}>

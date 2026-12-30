@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router';
 import { MATERIALS, addDays, materialInfo } from '../../../shared/plant.js';
 import { del, post, useAction, useApi } from '../api.js';
 import { formatINR, formatNum, formatQty, num, today } from '../format.js';
+import { KeptEntry, useKept } from '../kept.jsx';
 import { useSession } from '../session.js';
 import { Badge, ConfirmModal, EmptyRow, Field, Loaded, toast } from '../ui.jsx';
 
@@ -226,6 +227,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
   const [components, setComponents] = useState(existing
     ? existing.components.map((c) => ({ material: c.material, qty: String(c.qty), scrapPct: String(c.scrap_pct) }))
     : [BLANK]);
+  const kept = useKept(`recipe ${existing?.id ?? 'new'}`, { form, components }, (old) => { setForm(old.form); setComponents(old.components); });
   const [error, setError] = useState('');
   const [busy, run] = useAction({ once: true, onError: (err) => setError(err.message) });
   const bind = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
@@ -242,6 +244,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
         id: existing?.id ?? null, bomNo, name: form.name, productId: Number(form.productId), outputQty: num(form.outputQty), description: form.description.trim(),
         components: components.map((c) => ({ material: c.material, qty: num(c.qty), scrapPct: num(c.scrapPct) }))
       });
+      kept.clear();
       toast(existing ? `${bomNo} updated.` : `${result.bomNo || bomNo} saved.`, 'success');
       back();
     });
@@ -253,6 +256,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
         <h3>{existing ? `Edit ${existing.bom_no}` : 'New Bill of Materials'}</h3>
         <button type="button" className="icon-btn" aria-label="Close" onClick={back}>✕</button>
       </div>
+      <KeptEntry kept={kept} />
       <form id="bom-form" noValidate onSubmit={save}>
         <div className="zoho-row highlight">
           <label htmlFor="bom-name" className="req">Name</label>

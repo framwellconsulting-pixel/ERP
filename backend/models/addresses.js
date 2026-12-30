@@ -1,15 +1,9 @@
 // Bill to and ship to. A document keeps its own copy of both, so a customer edited later does not change it.
 // Each is saved as one JSON text: { name, address, city, state, gstin }.
 import { exec } from '../storage/db.js';
-import { GST_STATE_CODES } from './common.js';
+import { GST_STATE_CODES, fieldText } from './common.js';
 
 const LIMITS = { name: 120, address: 300, city: 60, state: 40, gstin: 15 };
-
-/** What was typed in a field, without the spaces around it. Anything but text or a number is refused. */
-export function fieldText(value, what) {
-  if (value !== undefined && value !== null && !['string', 'number'].includes(typeof value)) throw new Error(`${what} must be plain text.`);
-  return String(value ?? '').trim();
-}
 
 /** The block as it is saved, or an error that says what is wrong. label: "Bill to" or "Ship to". */
 export function checkAddress(block, label) {

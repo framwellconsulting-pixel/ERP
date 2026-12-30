@@ -318,7 +318,9 @@ test('rule messages reach the user; program faults do not leak details', async (
   assert.deepEqual([refused.status, refused.data.error], [400, 'Enter the rate; it must be more than ₹ 0.']);
   const error = console.error;
   console.error = () => {};
-  const fault = await manager('POST', '/purchase-orders', { lines: 'not a list' });
+  run('ALTER TABLE boms RENAME TO boms_gone'); // a fault only the program can cause
+  const fault = await manager('GET', '/boms');
+  run('ALTER TABLE boms_gone RENAME TO boms');
   console.error = error;
   assert.equal(fault.status, 500);
   assert.match(fault.data.error, /nothing was saved/);

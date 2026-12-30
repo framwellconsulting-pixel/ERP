@@ -1,6 +1,6 @@
 // Purchase orders to suppliers.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { nowStamp, nextDocNo, yearly, checkDate, QC_TAG, materialInfo, round2, lineAmount } from './common.js';
+import { nowStamp, nextDocNo, yearly, checkDate, checkNumber, fieldText, MATERIALS, MAX, QC_TAG, materialInfo, round2, round3, lineAmount } from './common.js';
 import { UNDER_QC_SQL, poPending } from './stock.js';
 
 export function getPurchaseOrders() {
@@ -30,7 +30,14 @@ export function getOpenPoItems(keepId = null) {
 }
 
 function insertPurchaseOrder({ supplierId, items, expectedDate, notes, source, status, createdAt, receivedQty }) {
-  const clean = (items || []).filter((it) => Number(it.qty) !== 0);
+  const clean = (items || []).filter((it) => Number(it.qty) !== 0).map((it) => {
+    const material = MATERIALS.find((m) => m.purchasable && m.name === it.material);
+    if (!material) throw new Error('Choose the material on every line from the list.');
+    return {
+      material: material.name, qty: round3(checkNumber(it.qty, `The quantity of ${material.name}`, material.unit === 'MT' ? MAX.orderMt : MAX.orderQty)),
+      rate: round2(checkNumber(it.rate, `The rate of ${material.name}`, MAX.rate))
+    };
+  });
   if (!row('SELECT id FROM suppliers WHERE id = ?', [Number(supplierId)])) throw new Error('Select a supplier.');
   if (!clean.length) throw new Error('Add at least one material with a quantity.');
   clean.forEach((it) => {
@@ -42,7 +49,7 @@ function insertPurchaseOrder({ supplierId, items, expectedDate, notes, source, s
   const poNo = nextDocNo('purchase_orders', 'po_no', yearly('PO'), 29);
   run(
     'INSERT INTO purchase_orders (po_no, supplier_id, status, source, expected_date, notes, total, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    [poNo, Number(supplierId), status || 'Open', source || 'Manual', expectedDate || '', notes || '', total, createdAt || nowStamp()]
+    [poNo, Number(supplierId), status || 'Open', source || 'Manual', expectedDate || '', fieldText(notes, 'The notes', 300), total, createdAt || nowStamp()]
   );
   const poId = row('SELECT last_insert_rowid() AS id').id;
   clean.forEach((it) => {
@@ -55,7 +62,8 @@ function insertPurchaseOrder({ supplierId, items, expectedDate, notes, source, s
   return { poId, poNo };
 }
 
-export function createPurchaseOrders(lines, meta = {}) {
+export function createPurchaseOrders(lines, sentMeta) {
+  const meta = sentMeta || {};
   return transaction(() => {
     const bySupplier = {};
     (lines || []).filter((l) => Number(l.qty) !== 0).forEach((l) => {
@@ -64,7 +72,7 @@ export function createPurchaseOrders(lines, meta = {}) {
       bySupplier[sid].push(l);
     });
     const created = Object.entries(bySupplier).map(([supplierId, items]) =>
-      insertPurchaseOrder({ supplierId, items, expectedDate: meta.expectedDate, notes: meta.notes, source: meta.source || 'Manual' }));
+      insertPurchaseOrder({ supplierId, items, expectedDate: meta.expectedDate, notes: meta.notes, source: fieldText(meta.source, 'The source', 40) || 'Manual' }));
     if (!created.length) throw new Error('There is nothing to order: every line has a zero quantity.');
     return created;
   });

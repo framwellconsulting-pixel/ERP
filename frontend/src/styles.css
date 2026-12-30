@@ -350,6 +350,47 @@ body {
   color: var(--text-muted);
 }
 
+/* Lost connection, ended sign-in, unfinished entries */
+.behind-login { display: contents; }
+.login-over { position: fixed; inset: 0; z-index: 9000; overflow: auto; }
+.connection-bar {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9500;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  border-radius: 6px;
+  color: #fff;
+  background: #b91c1c;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+.connection-bar.slow { background: #92400e; }
+.kept-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid #fcd34d;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 13px;
+}
+
+.upload-note { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 13px; }
+.upload-note img { display: block; width: 96px; height: 96px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.upload-note label { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-weight: 500; }
+.upload-note input { width: auto; }
+
 /* Main Content */
 .main-content {
   flex: 1;
@@ -1383,6 +1424,7 @@ td.num input.compact { margin-left: auto; display: block; }
   .modal-backdrop { background: none; position: static; }
   .modal-dialog { max-height: none; overflow: visible; box-shadow: none; }
   /* The report can run over several sheets, so it stays in the page and everything around it is taken out. */
+  .connection-bar, .kept-entry { display: none; }
   body:has(.report-sheet) :is(.topbar, .sidebar, .page-header) { display: none; }
   body:has(.report-sheet) :is(.erp-shell, .erp-body, .main-content) { display: block; min-height: 0; padding: 0; overflow: visible; }
   .report-sheet { position: static; padding: 0; box-shadow: none; }

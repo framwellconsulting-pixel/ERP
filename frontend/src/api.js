@@ -1,25 +1,18 @@
 // Talks to the server. Every screen reads with useApi() and saves with useAction().
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
+import { send, whenBack } from './connection.js';
 
 export { useAction } from './action.js';
 
 let onSignedOut = () => {};
 export const whenSignedOut = (fn) => { onSignedOut = fn; };
 
+// These save nothing, so they need no protection against saving twice.
+const SAVES_NOTHING = ['/login', '/logout', '/demo/reset', '/boms/plan'];
+
 async function request(method, path, body) {
-  const isForm = body instanceof FormData;
-  let res;
-  try {
-    res = await fetch(`/api${path}`, {
-      method,
-      headers: body && !isForm ? { 'Content-Type': 'application/json' } : {},
-      body: body && !isForm ? JSON.stringify(body) : body
-    });
-  } catch (_) {
-    throw new Error('The server cannot be reached. Check the connection, then try again.');
-  }
-  const data = await res.json().catch(() => ({}));
+  const { res, data } = await send(method, path, body, { once: method !== 'GET' && !SAVES_NOTHING.includes(path) });
   if (res.ok) return data;
   if (res.status === 401 && path !== '/login') onSignedOut();
   throw new Error(data.error || 'The server did not answer properly. Try again.');
@@ -63,6 +56,10 @@ export function useApi(path, { live = false } = {}) {
     document.addEventListener('visibilitychange', refresh);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [live, reload]);
+
+  // A load that failed is tried again once the connection is back. A form keeps what it has.
+  const failed = Boolean(state.error) && (live || !state.data);
+  useEffect(() => (failed ? whenBack(reload) : undefined), [failed, reload]);
 
   const ready = state.path === path;
   return { data: ready ? state.data : null, error: ready ? state.error : null, version: state.version, at: state.at, reload };

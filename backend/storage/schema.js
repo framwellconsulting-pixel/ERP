@@ -366,6 +366,14 @@ export function createSchema() {
       decided_at TEXT,
       stock_posted INTEGER NOT NULL DEFAULT 0
     );
+    -- What each save answered, see models/savedRequests.js
+    CREATE TABLE IF NOT EXISTS saved_requests (
+      id TEXT PRIMARY KEY,
+      user_email TEXT NOT NULL,
+      asked TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      saved_at INTEGER NOT NULL
+    );
     -- No longer used: diesel is a material now. Kept for the entries in older databases.
     CREATE TABLE IF NOT EXISTS diesel_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

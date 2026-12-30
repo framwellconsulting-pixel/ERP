@@ -58,7 +58,7 @@ test('the server checks the litres itself', async () => {
   const count = () => one('SELECT COUNT(*) AS n FROM goods_receipts').n;
   const before = count();
   for (const litres of [undefined, null, '', 0, 'abc', '1e999', 0.0001]) {
-    assert.throws(() => receipt(DB, { litres, grossKg: 12500, tareKg: 12400 }), /Enter the litres received/, String(litres));
+    assert.throws(() => receipt(DB, { litres, grossKg: 12500, tareKg: 12400 }), /Enter the litres received|litres received must be a number/, String(litres));
   }
   assert.throws(() => receipt(DB, { litres: -5 }), /cannot be negative/);
   assert.throws(() => receipt(DB, { challanLitres: -5 }), /cannot be negative/);

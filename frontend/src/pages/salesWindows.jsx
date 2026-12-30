@@ -1,9 +1,9 @@
 // The pop-up windows of the sales pages. s: see Sales.jsx.
-import { COMPANY_STATE, ITEM_UNITS, computeTotals, taxStateOf } from '../../../shared/plant.js';
+import { COMPANY_STATE, ITEM_UNITS, PAYMENT_MODES, computeTotals, taxStateOf } from '../../../shared/plant.js';
 import { post, useApi } from '../api.js';
 import { amountInWords, exactQty, formatDate, formatINR, formatMoney, formatMt, num, today } from '../format.js';
 import { Field, FormModal, Modal, useForm } from '../ui.jsx';
-import { BillShipFields, PAYMENT_MODES, Status, TERMS, addressesOf, hasGoods, isOpenInvoice, issuedText, useSend } from './salesParts.jsx';
+import { BillShipFields, Status, TERMS, addressesOf, hasGoods, isOpenInvoice, issuedText, useSend } from './salesParts.jsx';
 
 const COMPANY = { name: 'PetroChem Specialities & Bitumens Pvt. Ltd.', address: 'Plant 1, MIDC Industrial Area, Maharashtra', gstin: '27AAACP4321Q1ZP' };
 const gap = { marginTop: 12 };
@@ -75,7 +75,7 @@ export function DispatchWindow({ s, challan }) {
   };
   return (
     <FormModal id="veh-form" title={`Dispatch ${challan.dc_no}`} submit="Dispatch" toastErrors onSave={save} onClose={s.close}>
-      <Field label="Vehicle / tanker no."><input type="text" id="veh-no" autoFocus placeholder="MH-12-TR-0000" {...bind('vehicleNo')} /></Field>
+      <Field label="Vehicle / tanker no."><input type="text" id="veh-no" maxLength={30} autoFocus placeholder="MH-12-TR-0000" {...bind('vehicleNo')} /></Field>
       <p className="page-subtitle" style={{ marginTop: 8 }}>Dispatching takes the goods out of the storage tank.</p>
     </FormModal>
   );
@@ -88,7 +88,7 @@ const PaymentFields = ({ bind }) => (
     <Field label="Amount received (₹)"><input type="number" id="pay-amt" min="0" step="0.01" {...bind('amount')} /></Field>
     <Field label="Payment date"><input type="date" id="pay-date" {...bind('date')} /></Field>
     <Field label="Payment mode"><select id="pay-mode" {...bind('mode')}>{PAYMENT_MODES.map((m) => <option key={m}>{m}</option>)}</select></Field>
-    <Field label="Reference / UTR no."><input type="text" id="pay-ref" placeholder="Optional" {...bind('reference')} /></Field>
+    <Field label="Reference / UTR no."><input type="text" id="pay-ref" maxLength={60} placeholder="Optional" {...bind('reference')} /></Field>
   </div>
 );
 const startPayment = (invoice) => ({ amount: String(invoice.balance), date: today(), mode: PAYMENT_MODES[0], reference: '' });

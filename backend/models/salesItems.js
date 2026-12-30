@@ -1,7 +1,12 @@
 // Product lines, which every sales document has: checking them and taking the goods out of the tanks.
 import { rows, row, run } from '../storage/db.js';
-import { LINES, round2, round3 } from './common.js';
+import { LINES, MAX, checkNumber, fieldText, round2, round3 } from './common.js';
 import { CHARGE, isProduct } from './products.js';
+
+// The free text on a challan or invoice.
+export const documentText = ({ vehicleNo, driver, notes }) => ({
+  vehicleNo: fieldText(vehicleNo, 'The vehicle number', 30), driver: fieldText(driver, 'The driver', 60), notes: fieldText(notes, 'The notes', 300)
+});
 
 export function productsOf(items) {
   const products = {};
@@ -29,6 +34,8 @@ export function cleanDocItems(items, { charges = false } = {}) {
     if (product.tank_category === CHARGE && !charges) throw new Error(`${product.grade} can only be billed on an invoice.`);
     if (!(it.qty > 0)) throw new Error(`Enter a quantity above 0 for ${product.grade}.`);
     if (!(it.rate > 0)) throw new Error(`Enter a rate above ₹ 0 for ${product.grade}.`);
+    checkNumber(it.qty, `The quantity of ${product.grade}`, product.tank_category === CHARGE ? MAX.otherQty : MAX.goodsMt);
+    checkNumber(it.rate, `The rate of ${product.grade}`, MAX.rate);
   });
   return clean;
 }

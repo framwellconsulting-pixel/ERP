@@ -6,6 +6,8 @@
     "dev": "node --watch --disable-warning=ExperimentalWarning server.js --dev",
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "add-user": "node --disable-warning=ExperimentalWarning scripts/add-user.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js make",
+    "restore": "node --disable-warning=ExperimentalWarning scripts/backup.js restore",
     "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.mjs\""
   },
   "dependencies": {

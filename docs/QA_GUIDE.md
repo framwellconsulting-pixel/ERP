@@ -88,6 +88,30 @@ A full QA of everything is only needed when the storage changes (for example a m
 17. The database gives out document numbers while saving. The number on an open form is only a preview.
 18. "Today" is the Indian date.
 
+**Broken connections and backups**
+
+- Every address that saves is wrapped in `saveOnce()` in `backend/routes/`; a test fails if a new one is not. The browser sends an id with every save. The same id again gets the first answer and saves nothing. The answer is stored in the same transaction as the entry.
+- A controller inside `saveOnce()` must answer at once (no `await`). Do the waiting in a step before it, like `readDecision` in `controllers/qc.js`.
+- When no answer comes, never tell the user that nothing was saved: nobody knows. Saves give up after 30 s, file uploads after 3 minutes.
+- When a sign-in ends, the page stays and the sign-in lies over it. Someone else signing in gets a fresh page.
+- A long form uses `useKept()`: kept on the device for 3 days, offered to the same user only, removed after saving, Cancel or logging out. New long form: add it there and to the browser check.
+- Backups (`storage/backups.js`) are checked before they replace an older one. Restoring moves the old database aside, never deletes it, and is refused while the ERP runs.
+
+**Uploaded files**
+
+- Only photos (JPG, PNG, WebP) over 600 KB are made smaller, in the browser before sending (`frontend/src/shrinkPhoto.js`): longest side 2,560 px. PDF, Word, Excel, CSV and text files are never changed.
+- The smaller copy is opened again and compared with the photo. If anything is wrong, or it saves less than a fifth, the original is sent.
+- A new upload field uses `useUpload()` and `UploadNote`, with the size, the preview and "Keep original".
+- A photo loses its hidden data (time, place, phone model) when it is made smaller.
+
+**Entries that make no sense**
+
+- `backend/tests/robust.test.mjs` sends wrong kinds of values to every field of every form. Add a new form to its list.
+- `middleware/access.js` refuses a list where a number belongs, more than 200 rows, and text over 2,000 characters.
+- Every figure goes through `checkNumber()` with a limit from `MAX` in `shared/plant.js`: for example ₹ 1 crore per unit, 1,000 MT on a sales line, 200 t on the weighbridge, 400 °C, pH 14. Nothing is quietly turned into 0.
+- A date is at most 5 years back and 10 years ahead. Payments, returns, credit notes and issued invoices cannot be in the future. A due date is at most one year after the invoice.
+- Credit notes for an invoice cannot add up to more than the invoice. A receipt needs a tare weight, or the empty truck would count as material.
+
 **Roles**
 
 | | Pages | Prices | May also |
@@ -124,7 +148,7 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 ## 4. Known limits (not bugs to report again)
 
 - The browser-only app keeps its data in one browser, has no real passwords, and its roles only hide pages. The server version fixes all three.
-- The server version has not been put online yet: hosting, HTTPS and backups are still to come.
+- The server version has not been put online yet: hosting, HTTPS, a backup copy outside the server and an automatic restart are still to come.
 - A new server database is completely empty. Tanks, products and opening stock have to be entered before go-live.
 - There is no screen to add goods made on a line, grades or tanks. An item added on an invoice moves no stock, and cannot be edited or deleted yet. Goods, grades and tanks have to be put into the database.
 - Line 3 (Polymer Bitumen) works with placeholder figures: its target, tank size, rate and recipe. The container sizes in the sample data are made up too. The owner has to give the real ones.
@@ -138,6 +162,8 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - The daily report shows tank levels as they are now, also for an earlier day: past levels are not kept.
 - HCl, water and added items are billed with 18% GST like everything else. The accountant has to confirm the rate and the HSN codes (28061000, 22019090) before go-live.
 - Diesel can only be used on a batch. The log it had before is gone from the screens; its old table stays in the database.
+- Entries cannot be saved without a connection; the form is kept until it is back. Small windows (payment, credit note, customer) are not kept after a refresh. A chosen QC file has to be chosen again.
+- The demo makes no backups. Between two backups up to 4 hours of work can be lost if the disk fails.
 - Not covered so far: browsers other than Chrome, touch dragging of dashboard cards.
 
 ## 5. Where things are

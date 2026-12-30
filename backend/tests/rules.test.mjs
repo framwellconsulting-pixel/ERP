@@ -105,7 +105,7 @@ test('a batch is refused when the entry cannot be right', async () => {
   assert.throws(() => batch(DB, item({ material: 'Sand' })), /not in the material list/);
   assert.throws(() => batch(DB, item({ unit: 'L' })), /kept in kg/);
   assert.throws(() => batch(DB, item({ qty: -5 })), /negative/);
-  assert.throws(() => batch(DB, { bitumenQty: -1 }), /more than 0/);
+  assert.throws(() => batch(DB, { bitumenQty: -1 }), /cannot be negative/);
   assert.throws(() => batch(DB, { grade: 'RS' }), /Select a grade/);
   assert.throws(() => batch(DB, { outputTankId: 5 }), /output tank/);
   near(stockOf(DB, 'Bitumen'), bitumen);
@@ -176,7 +176,7 @@ test('purchase orders and recipes refuse empty, zero and negative lines', async 
   const { DB } = await initializedEnv();
   const po = (over) => () => DB.createPurchaseOrders([{ material: 'Acid', qty: 100, rate: 42, supplierId: 5, ...over }]);
   assert.throws(po({ rate: 0 }), /rate above/);
-  assert.throws(po({ qty: -5 }), /quantity above/);
+  assert.throws(po({ qty: -5 }), /cannot be negative/);
   const bom = (c) => () => DB.saveBom({ name: 'T', productId: 1, outputQty: 10, components: [{ material: 'Bitumen', qty: 6 }, c] });
   assert.throws(bom({ material: '', qty: 1 }), /line 2/);
   assert.throws(bom({ material: 'Acid', qty: 0 }), /quantity above 0 for Acid/);
@@ -344,8 +344,8 @@ test('the cost of a receipt is plain numbers, kept to the paisa', async () => {
   };
   const bad = [{ rate: 'Infinity' }, { rate: 'abc' }, { rate: 1e308 }, { freight: 'abc' }, { tax: 'Infinity' }, { freight: 1e308, tax: 1e308 }];
   for (const over of bad) {
-    assert.throws(() => receipt(DB, over), /plain numbers/, JSON.stringify(over));
-    assert.throws(() => DB.correctReceiptCosts(grn.grnId, { rate: 200, ...over }), /plain numbers/, JSON.stringify(over));
+    assert.throws(() => receipt(DB, over), /must be a number|can be at most/, JSON.stringify(over));
+    assert.throws(() => DB.correctReceiptCosts(grn.grnId, { rate: 200, ...over }), /must be a number|can be at most/, JSON.stringify(over));
   }
   assert.deepEqual(saved(grn.grnId), [200, 0, 0], 'nothing was saved');
   assert.deepEqual(saved(receipt(DB, { rate: 180.126, freight: '', tax: null }).grnId), [180.13, 0, 0]);

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import * as qc from '../models/qc.js';
 import { beingCorrected } from '../models/corrections.js';
 import { deleteFile, saveFile, sendFile } from '../storage/files.js';
@@ -13,19 +14,26 @@ export function report(req, res) {
 
 const notAForm = () => Object.assign(new Error('Not a form'), { status: 400 });
 
-// The report file and the remarks arrive together, as a normal web form.
-// The report is stored first and the decision second; if the decision is refused, the file goes again.
-export async function decide(req, res) {
+// The report file and the remarks arrive together, as a normal web form. fileHash stands for the file when two tries are compared.
+export async function readDecision(req, res, next) {
   if (!Buffer.isBuffer(req.body)) throw notAForm();
   const form = await new Response(req.body, { headers: { 'Content-Type': req.get('Content-Type') } }).formData().catch(() => { throw notAForm(); });
   const attached = form.get('file');
   const fileName = attached instanceof File ? attached.name.trim() : '';
-  const file = fileName ? saveFile(fileName, Buffer.from(await attached.arrayBuffer())) : {};
+  req.fileBytes = fileName ? Buffer.from(await attached.arrayBuffer()) : null;
+  req.body = {
+    decision: form.get('decision'), remarks: form.get('remarks'), fileName, fileHash: req.fileBytes && crypto.createHash('sha256').update(req.fileBytes).digest('hex')
+  };
+  next();
+}
+
+// The report is stored first and the decision second; if the decision is refused, the file goes again.
+export function decide(req, res) {
+  const { decision, remarks, fileName } = req.body;
+  const file = fileName ? saveFile(fileName, req.fileBytes) : {};
   let result;
   try {
-    result = qc.decideQc({
-      ...file, fileName, requestId: req.params.id, decision: form.get('decision'), remarks: form.get('remarks'), decidedBy: req.user.name, role: req.user.role
-    });
+    result = qc.decideQc({ ...file, fileName, requestId: req.params.id, decision, remarks, decidedBy: req.user.name, role: req.user.role });
   } catch (err) {
     deleteFile(file.fileKey);
     throw err;

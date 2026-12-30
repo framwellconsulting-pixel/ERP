@@ -1,8 +1,7 @@
 // Finished products, and the extra items that can only be billed: HCl, water, and those people add on an invoice.
 import { rows, row, run, transaction } from '../storage/db.js';
 import { ITEM_UNITS } from '../../shared/plant.js';
-import { fieldText } from './addresses.js';
-import { round2 } from './common.js';
+import { MAX, checkNumber, fieldText, round2 } from './common.js';
 
 // Extra items sit in the products table under this category instead of a tank. Billing them moves no stock,
 // because no tank holds them, and their quantities are never added to the tonnes.
@@ -26,8 +25,7 @@ export function saveChargeItem(payload) {
     const same = rows('SELECT name, grade FROM products').find((p) => [p.name, p.grade].some((x) => x.toLowerCase() === name.toLowerCase()));
     if (same) throw new Error(`${same.name} is already in the item list.`);
     if (!ITEM_UNITS.includes(payload.unit)) throw new Error('Select the unit of the item.');
-    const rate = Number(fieldText(payload.rate, 'Item: the rate') || 0);
-    if (!(Number.isFinite(rate) && rate >= 0)) throw new Error('The rate must be a number, 0 or more.');
+    const rate = checkNumber(payload.rate, 'The rate', MAX.rate);
     const hsn = fieldText(payload.hsn, 'Item: the HSN code');
     if (hsn && !/^(\d{4}|\d{6}|\d{8})$/.test(hsn)) throw new Error('The HSN / SAC code must have 4, 6 or 8 digits, or be left empty.');
     run("INSERT INTO products (code, name, line, grade, tank_category, unit, rate, hsn) VALUES ('', ?, '', ?, ?, ?, ?, ?)", [name, name, CHARGE, payload.unit, round2(rate), hsn]);

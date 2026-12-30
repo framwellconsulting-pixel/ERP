@@ -4,8 +4,9 @@ import { post, useAction } from '../api.js';
 
 const DEMO = Object.entries(ROLE_NAMES).map(([role, name]) => [role, name, `${role.toLowerCase()}@petrochem.in`]);
 
-export default function Login({ demo, onSignIn }) {
-  const [email, setEmail] = useState('');
+/** ended: the user whose sign-in ran out. */
+export default function Login({ demo, onSignIn, ended }) {
+  const [email, setEmail] = useState(ended?.email || '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, run] = useAction({ onError: (err) => setError(err.message) });
@@ -27,6 +28,7 @@ export default function Login({ demo, onSignIn }) {
           </div>
         </div>
 
+        {ended && <p className="kept-entry" role="status">Your sign-in has ended. Sign in again as {ended.name}: what you typed is still there.</p>}
         <form className="login-form" id="login-form" onSubmit={submit}>
           <div className="form-group">
             <label htmlFor="login-email">Email Address</label>

@@ -7,8 +7,10 @@ import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-route
 import { post, useAction, useApi } from '../api.js';
 import { isInLitres, lineInfo, lineName, loadText } from '../../../shared/plant.js';
 import { containersText, formatDate, formatINR, formatMt, formatNum, formatQty, mtDecimals, today } from '../format.js';
+import { KeptEntry, useKept } from '../kept.jsx';
 import { seesCosts, useSession } from '../session.js';
 import { Badge, Chips, DetailGrid, EmptyRow, Kpi, Loaded, Modal, PageHeader, SubTabs, toast } from '../ui.jsx';
+import { UploadNote, useUpload } from '../upload.jsx';
 import { BeingCorrected, EditEntry } from './corrections.jsx';
 
 const FILTERS = [['pending', 'Under QC'], ['Approved', 'Approved'], ['Rejected', 'Rejected'], ['all', 'All']];
@@ -255,15 +257,17 @@ function hintFor(r, isPurchase) {
 
 function DecisionForm({ r, isPurchase, onClose, onDecided }) {
   const [remarks, setRemarks] = useState('');
+  const kept = useKept(`qc ${r.id}`, remarks, setRemarks);
   const [error, setError] = useState('');
   const remarksRef = useRef(null);
   const fileRef = useRef(null);
+  const upload = useUpload();
   const [busy, run] = useAction({ onError: (err) => setError(err.message) });
   const alreadyInStock = !isPurchase && Boolean(r.stock_posted);
 
   const decide = (decision) => {
     setError('');
-    const file = fileRef.current.files[0];
+    const { file } = upload;
     const missing = [!remarks.trim() && 'QC remarks', !file && 'a QC report file'].filter(Boolean);
     if (missing.length) {
       setError(`Add ${missing.join(' and ')} first. Until then this ${isPurchase ? 'receipt' : 'batch'} stays under QC.`);
@@ -280,6 +284,7 @@ function DecisionForm({ r, isPurchase, onClose, onDecided }) {
       form.append('remarks', remarks.trim());
       form.append('file', file);
       await post(`/qc/${r.id}/decision`, form);
+      kept.clear();
       toast(decision === 'Approved'
         ? `${r.qc_no} approved. ${alreadyInStock ? 'Stock unchanged.' : `${effectText(r, isPurchase)} added to inventory.`}`
         : `${r.qc_no} rejected. ${alreadyInStock ? `${formatMt(r.finished_qty_mt)} MT taken out of stock.` : 'Nothing was added to stock.'}`, 'success');
@@ -290,21 +295,23 @@ function DecisionForm({ r, isPurchase, onClose, onDecided }) {
   return (
     <form id="qc-form" noValidate onSubmit={(e) => e.preventDefault()}>
       <h4 className="qc-subhead">QC decision</h4>
+      <KeptEntry kept={kept} />
       <div className="form-group">
         <label htmlFor="qc-remarks" className="req">QC remarks</label>
         <textarea id="qc-remarks" ref={remarksRef} rows={3} placeholder={hintFor(r, isPurchase)} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
       </div>
       <div className="form-group" style={{ marginTop: 12 }}>
         <label htmlFor="qc-file" className="req">QC report file</label>
-        <input type="file" id="qc-file" ref={fileRef} accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt" style={{ padding: 5 }} />
-        <div className="field-hint">Lab test report or signed QC sheet, up to {MAX_FILE_MB} MB.</div>
+        <input type="file" id="qc-file" ref={fileRef} onChange={upload.choose} accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt" style={{ padding: 5 }} />
+        <div className="field-hint">Lab test report or signed QC sheet, up to {MAX_FILE_MB} MB. Big photos are made smaller; other files are never changed.</div>
+        <UploadNote up={upload} />
       </div>
       {error && <div id="qc-error" className="form-error" role="alert">{error}</div>}
       <div className="modal-actions">
         {!alreadyInStock && <EditEntry kind={isPurchase ? 'purchase' : 'production'} id={r.ref_id} no={r.grn_no || r.batch_no} />}
         <button type="button" className="btn btn-outline" id="qc-close" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="btn btn-danger" data-qc-decision="Rejected" disabled={busy} onClick={() => decide('Rejected')}>Reject</button>
-        <button type="button" className="btn btn-primary" data-qc-decision="Approved" disabled={busy} onClick={() => decide('Approved')}>{alreadyInStock ? 'Approve' : 'Approve & add to stock'}</button>
+        <button type="button" className="btn btn-danger" data-qc-decision="Rejected" disabled={busy || upload.busy} onClick={() => decide('Rejected')}>Reject</button>
+        <button type="button" className="btn btn-primary" data-qc-decision="Approved" disabled={busy || upload.busy} onClick={() => decide('Approved')}>{alreadyInStock ? 'Approve' : 'Approve & add to stock'}</button>
       </div>
     </form>
   );

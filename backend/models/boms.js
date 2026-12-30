@@ -1,6 +1,6 @@
 // Bills of materials, and planning what to buy from them.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { nowStamp, nextDocNo, MATERIALS, materialInfo, round2 } from './common.js';
+import { MATERIALS, MAX, checkNumber, fieldText, materialInfo, nextDocNo, nowStamp, round2 } from './common.js';
 import { latestRate, latestPurchaseRate, availableStock, underQcSpotQty, onOrderQty } from './stock.js';
 import { isProduct } from './products.js';
 
@@ -39,19 +39,21 @@ export function insertBom({ bomNo, name, productId, outputQty, description, comp
 }
 
 function validateBom(payload) {
-  if (!String(payload.name || '').trim()) throw new Error('Name is required.');
+  if (!fieldText(payload.name, 'The name', 80)) throw new Error('Name is required.');
+  fieldText(payload.description, 'The description', 500);
   if (!isProduct(payload.productId)) throw new Error('Select an item to produce.');
-  if (!(Number(payload.outputQty) > 0)) throw new Error('Quantity must be greater than zero.');
+  if (!(checkNumber(payload.outputQty, 'The quantity', MAX.orderMt) > 0)) throw new Error('Quantity must be greater than zero.');
   const components = payload.components || [];
   if (!components.some((c) => c.material)) throw new Error('Add at least one component with a quantity.');
   const seen = new Set();
   components.forEach((c, i) => {
     if (!c.material) throw new Error(`Choose the material on component line ${i + 1}, or remove the line.`);
-    if (!(Number(c.qty) > 0)) throw new Error(`Enter a quantity above 0 for ${c.material}, or remove the line.`);
+    if (!MATERIALS.some((m) => m.name === c.material)) throw new Error(`Choose the material on component line ${i + 1} from the list.`);
+    if (!(checkNumber(c.qty, `The quantity of ${c.material}`, materialInfo(c.material).unit === 'MT' ? MAX.orderMt : MAX.orderQty) > 0)) throw new Error(`Enter a quantity above 0 for ${c.material}, or remove the line.`);
     const key = c.material.toLowerCase();
     if (seen.has(key)) throw new Error(`${c.material} is listed twice. Combine it into one component line.`);
     seen.add(key);
-    if (Number(c.scrapPct) < 0 || Number(c.scrapPct) > 50) throw new Error('Scrap percentage must be between 0 and 50.');
+    if (!(Number(c.scrapPct || 0) >= 0 && Number(c.scrapPct || 0) <= 50)) throw new Error('Scrap percentage must be between 0 and 50.');
   });
   return components;
 }
@@ -63,20 +65,19 @@ export function saveBom(payload) {
       const existing = row('SELECT id FROM boms WHERE id = ?', [Number(payload.id)]);
       if (!existing) throw new Error('This bill of materials no longer exists.');
       run('UPDATE boms SET name=?, product_id=?, output_qty=?, description=? WHERE id=?',
-        [payload.name.trim(), Number(payload.productId), Number(payload.outputQty), payload.description || '', Number(payload.id)]);
+        [fieldText(payload.name), Number(payload.productId), Number(payload.outputQty), payload.description || '', Number(payload.id)]);
       run('DELETE FROM bom_components WHERE bom_id = ?', [Number(payload.id)]);
       insertBomComponents(Number(payload.id), components);
       return { bomId: Number(payload.id) };
     }
-    const bomNo = payload.bomNo && !row('SELECT id FROM boms WHERE bom_no = ?', [payload.bomNo])
-      ? payload.bomNo
-      : nextDocNo('boms', 'bom_no', 'BOM-', 0, 5);
-    return { bomId: insertBom({ ...payload, name: payload.name.trim(), bomNo, components }), bomNo };
+    const bomNo = nextBomNo();
+    return { bomId: insertBom({ ...payload, name: fieldText(payload.name), bomNo, components }), bomNo };
   });
 }
 
 export function deleteBom(id) {
   return transaction(() => {
+    if (!row("SELECT 1 AS x FROM boms WHERE id = ? AND status = 'Active'", [Number(id)])) throw new Error('This bill of materials no longer exists.');
     run("UPDATE boms SET status = 'Archived' WHERE id = ?", [Number(id)]);
     return { ok: true };
   });
@@ -85,8 +86,8 @@ export function deleteBom(id) {
 export function planRequirements(planLines) {
   const totals = {};
   (planLines || []).forEach((line) => {
-    const qty = Number(line.qty) || 0;
-    if (qty <= 0) return;
+    const qty = checkNumber(line.qty, 'The planned output', MAX.orderMt);
+    if (!qty) return;
     const bom = row('SELECT * FROM boms WHERE id = ?', [Number(line.bomId)]);
     if (!bom) return;
     const factor = qty / bom.output_qty;

@@ -1,9 +1,9 @@
 // Invoices and the payments against them.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { dateOffset, nowStamp, nextDocNo, yearly, checkDate, round2, lineAmount, computeTotals } from './common.js';
+import { dateOffset, nowStamp, nextDocNo, yearly, addDays, checkDate, checkPastDate, fieldText, PAYMENT_MODES, round2, lineAmount, computeTotals } from './common.js';
 import { customerAddresses, sentAddresses, withAddresses } from './addresses.js';
 import { CHARGE } from './products.js';
-import { productsOf, cleanDocItems, checkOneRate, goodsOf, applyStockDeduction } from './salesItems.js';
+import { documentText, productsOf, cleanDocItems, checkOneRate, goodsOf, applyStockDeduction } from './salesItems.js';
 import { returnableQty } from './salesReturns.js';
 
 export function invoiceDisplayStatus(inv, today = dateOffset(0)) {
@@ -50,6 +50,7 @@ export function insertInvoiceRow(payload, { deductStock, source }) {
   const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
   if (!customer) throw new Error('Select a customer for this invoice.');
   const items = cleanDocItems(payload.items, { charges: true });
+  const { vehicleNo, notes } = documentText(payload);
   const products = productsOf(items);
 
   if (deductStock) applyStockDeduction(items, products);
@@ -63,7 +64,7 @@ export function insertInvoiceRow(payload, { deductStock, source }) {
     [
       invoiceNo, customer.id, payload.soId || null, payload.invoiceDate, payload.dueDate,
       payload.status, totals.subtotal, totals.cgst, totals.sgst, totals.igst, totals.total,
-      Number(payload.amountPaid) || 0, payload.vehicleNo || '', payload.notes || '',
+      Number(payload.amountPaid) || 0, vehicleNo, notes,
       JSON.stringify(addresses.bill_to), JSON.stringify(addresses.ship_to), payload.createdAt || nowStamp()
     ]
   );
@@ -83,6 +84,8 @@ export function createInvoice(payload) {
     checkDate(payload.invoiceDate, 'invoice date');
     checkDate(payload.dueDate, 'due date');
     if (payload.dueDate < payload.invoiceDate) throw new Error('Due date cannot be before the invoice date.');
+    if (payload.dueDate > addDays(payload.invoiceDate, 366)) throw new Error('The due date can be at most one year after the invoice date.');
+    if (payload.issue) checkPastDate(payload.invoiceDate, 'date of an issued invoice');
     let dc = null;
     let items = payload.items;
     if (payload.dcId) {
@@ -143,6 +146,7 @@ export function issueInvoice(id) {
   return transaction(() => {
     const inv = row('SELECT * FROM invoices WHERE id = ?', [Number(id)]);
     if (!inv || inv.status !== 'Draft') throw new Error('Only draft invoices can be issued.');
+    checkPastDate(inv.invoice_date, 'date of an issued invoice');
     if (!inv.dc_id) {
       const items = rows('SELECT product_id AS productId, qty FROM invoice_items WHERE invoice_id = ?', [inv.id]);
       applyStockDeduction(items, productsOf(items));
@@ -159,10 +163,12 @@ export function recordPayment(payload) {
     const amount = round2(payload.amount);
     const balance = round2(inv.total - inv.amount_paid);
     if (!(amount > 0)) throw new Error('Payment amount must be greater than zero.');
-    if (payload.date) checkDate(payload.date, 'payment date');
+    if (payload.date) checkPastDate(payload.date, 'payment date');
+    const mode = payload.mode || PAYMENT_MODES[0];
+    if (!PAYMENT_MODES.includes(mode)) throw new Error('Choose how the payment was made.');
     if (amount > balance) throw new Error(`Payment exceeds the balance due (₹ ${balance.toLocaleString('en-IN')}).`);
     run('INSERT INTO payments (invoice_id, payment_date, amount, mode, reference) VALUES (?,?,?,?,?)',
-      [inv.id, payload.date || dateOffset(0), amount, payload.mode || 'NEFT', payload.reference || '']);
+      [inv.id, payload.date || dateOffset(0), amount, mode, fieldText(payload.reference, 'The reference', 60)]);
     const paid = round2(inv.amount_paid + amount);
     run('UPDATE invoices SET amount_paid = ?, status = ? WHERE id = ?', [paid, paid >= inv.total ? 'Paid' : 'Partially paid', inv.id]);
     return { ok: true };

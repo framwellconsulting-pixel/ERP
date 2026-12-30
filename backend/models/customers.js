@@ -1,6 +1,7 @@
 // Customers.
 import { row, run, transaction } from '../storage/db.js';
-import { checkAddress, fieldText } from './addresses.js';
+import { checkAddress } from './addresses.js';
+import { fieldText } from './common.js';
 
 /** Adds a customer, or changes the one with this id. No ship-to means the same as the billing address. */
 export function saveCustomer(payload) {

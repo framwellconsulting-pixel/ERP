@@ -11,6 +11,7 @@
 //   await p.mouse(selector, 2)               // real mouse click; 2 = double-click.  p.click(selector) = plain click
 //   await p.enter(selector)                  // the Enter key in that field
 //   await p.fill(selector, value); await p.upload(selector, file); await p.size(390, 844); await p.shot('file.png')
+//   await p.network('off'); await p.reload(); await b.restart()   // broken connections, see below
 //   await p.printedPages()                   // how many sheets the page prints on
 //   p.errors = console errors, p.dialogs = confirm/alert texts (always accepted)
 //   await b.close();                         // always, in a finally block
@@ -26,12 +27,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function launch({ timeoutMs = 150000 } = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-check-'));
-  const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'backend/server.js')],
-    { env: { ...process.env, PORT: '0', HOST: '127.0.0.1', ERP_DEMO: '1', ERP_DATA_DIR: path.join(work, 'data') }, stdio: ['ignore', 'pipe', 'inherit'] });
-  const url = await new Promise((resolve, reject) => {
-    server.stdout.on('data', (d) => { const m = String(d).match(/http:\/\/\S+/); if (m) resolve(m[0]); });
-    server.once('exit', () => reject(new Error('The server stopped')));
+  const startServer = (port) => spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'backend/server.js')],
+    { env: { ...process.env, PORT: port, HOST: '127.0.0.1', ERP_DEMO: '1', ERP_DATA_DIR: path.join(work, 'data') }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const ready = (started) => new Promise((resolve, reject) => {
+    started.stdout.on('data', (d) => { const m = String(d).match(/http:\/\/\S+/); if (m) resolve(m[0]); });
+    started.once('exit', () => reject(new Error('The server stopped')));
   });
+  let server = startServer('0');
+  const url = await ready(server);
   const profile = path.join(work, 'chrome');
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-gpu', 'about:blank'],
     { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -144,6 +147,17 @@ export async function launch({ timeoutMs = 150000 } = {}) {
       const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: sel });
       await cdp('DOM.setFileInputFiles', { nodeId, files: [path.resolve(file)] });
     };
+    // 'ok' | 'off' no connection | 'unanswered' the server gets a save, but its answer never arrives | a number: every save takes that many ms longer
+    p.network = (kind) => p.ev(`{ window.realFetch ||= window.fetch; const real = window.realFetch; const kind = ${JSON.stringify(kind)};
+      window.fetch = kind === 'ok' ? real : async (address, options) => {
+        const isSave = options?.method === 'POST';
+        if (kind === 'off') throw new TypeError('Failed to fetch');
+        if (isSave && typeof kind === 'number') await new Promise((r) => { setTimeout(r, kind); });
+        const res = await real(address, options);
+        if (kind === 'unanswered') { if (isSave) window.lostAnswers = (window.lostAnswers || 0) + 1; throw new TypeError('Failed to fetch'); }
+        return res;
+      }; }`);
+    p.reload = async () => { await cdp('Page.reload'); await sleep(300); await p.until(`document.querySelector('#main-content h2, #login-form')`); await p.settled(); };
     p.size = (width, height) => cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
     p.pdf = async (file) => fs.writeFileSync(file, Buffer.from((await cdp('Page.printToPDF')).data, 'base64'));
     p.printedPages = async () => {
@@ -160,6 +174,15 @@ export async function launch({ timeoutMs = 150000 } = {}) {
   return {
     page,
     dataDir: path.join(work, 'data'),
+    /** Kills the server the hard way, waits, and starts it again at the same address. */
+    async restart(downMs = 0) {
+      const gone = new Promise((r) => { server.once('exit', r); });
+      server.kill('SIGKILL');
+      await gone;
+      await sleep(downMs);
+      server = startServer(new URL(url).port);
+      await ready(server);
+    },
     async login(role) {
       const p = await page();
       await p.until(`document.querySelector('[data-demo-role]')`);

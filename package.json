@@ -14,6 +14,8 @@
     "build": "npm run build --workspace frontend",
     "start": "npm start --workspace backend",
     "add-user": "npm run add-user --workspace backend --",
+    "backup": "npm run backup --workspace backend",
+    "restore": "npm run restore --workspace backend --",
     "test": "npm test --workspace backend",
     "test:web": "npm run build && npm test --workspace frontend"
   },

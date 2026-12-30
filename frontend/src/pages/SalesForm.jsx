@@ -9,6 +9,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { LINES, addDays, computeTotals } from '../../../shared/plant.js';
 import { get, post, useAction, useApi } from '../api.js';
 import { formatINR, formatMoney, formatNum, num } from '../format.js';
+import { KeptEntry, useKept } from '../kept.jsx';
 import { Field, Loaded, toast, useForm } from '../ui.jsx';
 import { BillShipFields, TERMS, addressesOf, sum } from './salesParts.jsx';
 import { CustomerWindow, ItemWindow } from './salesWindows.jsx';
@@ -95,6 +96,11 @@ function Form({ tab, ctx, source: { doc, from } }) {
       ...(start && addressesOf(start)), customerId: text(customerId), date: ctx.today, terms: text(terms), due: addDays(ctx.today, terms), vehicle: challan?.vehicle_no || '', driver: '', notes: (!extra && doc?.notes) || ''
     };
   });
+  const kept = useKept(`${tab} ${from || 'new'} ${doc?.id ?? ''}`, { form, lines }, (old) => {
+    set(old.form);
+    const known = old.lines.filter((l) => [...products, ...charges].some((p) => p.id === l.productId));
+    if (known.length) setLines(known);
+  });
   const customer = customers.find((c) => text(c.id) === form.customerId);
   const setLine = (i, change) => setLines(lines.map((l, n) => (n === i ? { ...l, ...change } : l)));
 
@@ -140,7 +146,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
     setError('');
     run(async () => {
       const common = { customerId: Number(form.customerId), notes: form.notes.trim(), items, billTo: form.billTo, shipTo: form.shipTo };
-      const saved = (message) => toast(message, 'success');
+      const saved = (message) => { kept.clear(); toast(message, 'success'); };
       if (tab === 'invoices') {
         const r = await post('/invoices', {
           ...common, dcId: from === 'dc' ? doc.id : null, forDcId: extra ? doc.id : null,
@@ -162,7 +168,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
   const docNo = tab === 'challans' ? ctx.nextDcNo : ctx.nextInvoiceNo;
   const title = extra ? `Extra bill for ${doc.vehicle_no || doc.dc_no}` : doc ? `${kind.title} from ${doc.dc_no}` : kind.title;
 
-  const vehicleField = <Field label="Vehicle / tanker no."><input type="text" id="d-vehicle" placeholder="MH-12-TR-0000" {...bind('vehicle')} /></Field>;
+  const vehicleField = <Field label="Vehicle / tanker no."><input type="text" id="d-vehicle" maxLength={30} placeholder="MH-12-TR-0000" {...bind('vehicle')} /></Field>;
 
   return (
     <>
@@ -176,6 +182,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
       <div className="workspace-split">
         {/* No submit button in here: with one, Enter in any field would dispatch the goods or issue the invoice. */}
         <form id="doc-form" className="card" noValidate onSubmit={(e) => e.preventDefault()}>
+          <KeptEntry kept={kept} />
           <div className="form-section">
             <div className="form-grid-3">
               <div className="form-group" style={{ gridColumn: 'span 2' }}>
@@ -195,7 +202,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
                 <>
                   <Field label="Challan date"><input type="date" id="d-date" {...bind('date')} /></Field>
                   {vehicleField}
-                  <Field label="Driver"><input type="text" id="d-driver" placeholder="Optional" {...bind('driver')} /></Field>
+                  <Field label="Driver"><input type="text" id="d-driver" maxLength={60} placeholder="Optional" {...bind('driver')} /></Field>
                 </>
               )}
               {tab === 'invoices' && (
@@ -258,7 +265,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
           <div className="form-footer">
             <button type="button" className="btn btn-outline" id="d-draft" data-once disabled={busy} onClick={() => save(false)}>Save as draft</button>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => save(true)}>{kind.final}</button>
-            <button type="button" className="btn btn-ghost" id="d-cancel" onClick={back}>Cancel</button>
+            <button type="button" className="btn btn-ghost" id="d-cancel" onClick={() => { kept.clear(); back(); }}>Cancel</button>
           </div>
         </form>
 

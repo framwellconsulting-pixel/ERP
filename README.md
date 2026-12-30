@@ -53,6 +53,18 @@ npm start
 
 This starts with an empty database in `backend/data/plant/` and no demo accounts. The roles are `Owner`, `Manager`, `Accountant`, `Operator`, `QC` and `Gatekeeper`. `add-user` prints the new password once. The settings (port, address, data folder) are listed at the top of `backend/config.js`.
 
+### Backups
+
+With real data, the server copies the database and the QC reports when it starts and every 4 hours. The last 30 days are kept in the `backups` folder inside the data folder. Set `ERP_BACKUP_DIR` to put them on another disk. The Manager and the Owner see the time of the last backup in the menu.
+
+| Command | What it does |
+|---|---|
+| `npm run backup` | Makes one now, also while the ERP is running. It is never deleted automatically |
+| `npm run restore` | Lists the backups |
+| `npm run restore -- erp-2026-12-30.db` | Puts that one back. Stop the ERP first. What was there before is moved to a `before-restore-…` folder |
+
+Faults are written to `logs/errors.log` in the data folder.
+
 ## Test
 
 | Command | What it does |
@@ -92,7 +104,7 @@ A request goes through these layers in order: route → controller → model →
 
 ## Before real use
 
-- Choose the hosting, and set up HTTPS and a daily backup kept somewhere else.
+- Choose the hosting, and set up HTTPS, an automatic restart, and a copy of the backups folder somewhere else.
 - Enter the tanks, products, suppliers, customers and opening stock. Tanks and products have no screen yet.
 - Replace the placeholder figures of Line 3 and the sample container sizes with the real ones.
 - Decide the open points in section 4 of the [QA guide](docs/QA_GUIDE.md).

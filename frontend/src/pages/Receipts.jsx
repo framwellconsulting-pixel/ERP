@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { MATERIALS, isInLitres, loadText, lotNumber, materialInfo, ownQty, tankText } from '../../../shared/plant.js';
 import { del, post, url, useAction, useApi } from '../api.js';
 import { exactQty, formatINR, formatMoney, formatNum, mtDecimals, nowStamp, num } from '../format.js';
+import { KeptEntry, useKept } from '../kept.jsx';
 import { isManager, seesPurchasePrices, useSession } from '../session.js';
 import { Badge, Field, FormModal, Loaded, Progress, percentOf, toast, useForm } from '../ui.jsx';
 import { CorrectionNote, LockedEntry } from './corrections.jsx';
@@ -87,6 +88,7 @@ function Receipt({ data, poItemId }) {
   const { suppliers, receivingTanks, recentReceipts, drafts, draft, nextGrnNo, openPoItems } = data;
   const [form, setForm] = useState(() => startForm(data, poItemId));
   const [startedAt] = useState(() => (draft?.reopened_by ? draft.created_at : nowStamp()));
+  const kept = useKept(`receipt ${draft?.id ?? 'new'}`, form, setForm);
   const [busy, run] = useAction({ once: true, onError: (err) => toast(`Receipt was not saved: ${err.message}`, 'error') });
   const [deleting, runDelete] = useAction();
   const bind = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
@@ -129,6 +131,7 @@ function Receipt({ data, poItemId }) {
       remarks: form.remarks.trim(),
       poItemId: form.poItemId ? Number(form.poItemId) : null
     });
+    kept.clear();
     toast(isConfirm ? `Receipt ${saved.grnNo} sent to QC (${saved.qcNo}). Stock is added once QC approves it.`
       : `Receipt ${saved.grnNo} saved as draft. Open it from Draft receipts to finish it.`, 'success');
     navigate(HOME);
@@ -138,6 +141,7 @@ function Receipt({ data, poItemId }) {
     if (!window.confirm(`Delete draft receipt ${draft.grn_no}? Stock is not affected.`)) return;
     runDelete(async () => {
       await del(`/receipts/drafts/${draft.id}`);
+      kept.clear();
       toast(`Draft ${draft.grn_no} deleted.`, 'success');
       navigate(HOME);
     });
@@ -157,6 +161,7 @@ function Receipt({ data, poItemId }) {
 
       <div className="workspace-split">
         <div className="card">
+          <KeptEntry kept={kept} />
           {draft?.reopened_by && <CorrectionNote draft={draft} />}
           {/* No submit button in here: with one, Enter in any field would send the receipt to QC. */}
           <form id="grn-form" onSubmit={(e) => { e.preventDefault(); save(true); }}>
@@ -174,10 +179,10 @@ function Receipt({ data, poItemId }) {
                 <Field label="Supplier">
                   <select id="g-sup" required {...bind('supplierId')}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
                 </Field>
-                <Field label="Challan / invoice no."><input type="text" id="g-challan" placeholder="Type or scan" required {...bind('challanNo')} /></Field>
+                <Field label="Challan / invoice no."><input type="text" id="g-challan" maxLength={40} placeholder="Type or scan" required {...bind('challanNo')} /></Field>
               </div>
               <div className="form-grid-2" style={gap}>
-                <Field label="Vehicle no."><input type="text" id="g-vehicle" placeholder="XX-00-XX-0000" required {...bind('vehicleNo')} /></Field>
+                <Field label="Vehicle no."><input type="text" id="g-vehicle" maxLength={30} placeholder="XX-00-XX-0000" required {...bind('vehicleNo')} /></Field>
                 <Field label="Against purchase order">
                   <select id="g-po" value={form.poItemId} onChange={(e) => setForm(withPoLine(form, e.target.value, data))}>
                     <option value="">No PO (spot purchase)</option>
@@ -185,7 +190,7 @@ function Receipt({ data, poItemId }) {
                   </select>
                 </Field>
               </div>
-              <Field label="Remarks" style={gap}><input type="text" id="g-remarks" placeholder="Optional" {...bind('remarks')} /></Field>
+              <Field label="Remarks" style={gap}><input type="text" id="g-remarks" maxLength={500} placeholder="Optional" {...bind('remarks')} /></Field>
             </div>
 
             <div className="form-section">

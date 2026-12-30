@@ -1,6 +1,6 @@
 // Credit notes.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { dateOffset, nowStamp, nextDocNo, yearly, round2, computeTotals, taxStateOf } from './common.js';
+import { MAX, checkNumber, checkPastDate, dateOffset, fieldText, nowStamp, nextDocNo, yearly, round2, computeTotals, taxStateOf } from './common.js';
 import { withAddresses } from './addresses.js';
 
 export function getCreditNotes() {
@@ -25,18 +25,23 @@ export function saveCreditNote(payload) {
   return transaction(() => {
     const customer = row('SELECT * FROM customers WHERE id = ?', [Number(payload.customerId)]);
     if (!customer) throw new Error('Select a customer.');
-    const amount = round2(payload.amount);
+    const amount = round2(checkNumber(payload.amount, 'The credit amount', MAX.amount));
     if (!(amount > 0)) throw new Error('Enter the credit amount before GST.');
-    if (!String(payload.reason || '').trim()) throw new Error('Give a reason for the credit note (e.g. rate difference).');
+    if (payload.date) checkPastDate(payload.date, 'credit note date');
+    const reason = fieldText(payload.reason, 'The reason', 160);
+    if (!reason) throw new Error('Give a reason for the credit note (e.g. rate difference).');
     let taxState = customer.state;
     if (payload.invoiceId) {
       const inv = row('SELECT * FROM invoices WHERE id = ? AND customer_id = ?', [Number(payload.invoiceId), customer.id]);
       if (!inv) throw new Error('The referenced invoice does not belong to this customer.');
       if (inv.status === 'Draft') throw new Error(`${inv.invoice_no} is still a draft. Correct it before issuing it instead.`);
+      const credited = row('SELECT COALESCE(SUM(subtotal), 0) AS s FROM credit_notes WHERE invoice_id = ?', [inv.id]).s;
+      const left = round2(inv.subtotal - credited);
+      if (amount > left) throw new Error(`Only ₹ ${left.toLocaleString('en-IN')} before GST of ${inv.invoice_no} can still be credited.`);
       taxState = taxStateOf(withAddresses(inv));
     }
     return insertCreditNote({
-      customerId: customer.id, invoiceId: payload.invoiceId, date: payload.date || dateOffset(0), reason: payload.reason.trim(),
+      customerId: customer.id, invoiceId: payload.invoiceId, date: payload.date || dateOffset(0), reason,
       items: [{ qty: 1, rate: amount }], taxState
     });
   });
@@ -53,6 +58,7 @@ export function applyCreditNote({ cnId, invoiceId, amount, date }) {
     const available = round2(cn.total - cn.applied_amount - cn.refunded_amount);
     const due = round2(inv.total - inv.amount_paid);
     if (!(value > 0)) throw new Error('Amount must be greater than zero.');
+    if (date) checkPastDate(date, 'date');
     if (value > available) throw new Error(`Only ₹ ${available.toLocaleString('en-IN')} credit is available.`);
     if (value > due) throw new Error(`The invoice balance is only ₹ ${due.toLocaleString('en-IN')}.`);
     run('INSERT INTO payments (invoice_id, payment_date, amount, mode, reference) VALUES (?,?,?,?,?)',

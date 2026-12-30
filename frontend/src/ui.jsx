@@ -2,6 +2,7 @@
 import { Children, Component, cloneElement, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router';
+import { clockTime } from './format.js';
 import { showToastsWith, toast, useAction } from './action.js';
 
 export { toast };
@@ -13,7 +14,7 @@ export function Toasts() {
   useEffect(() => {
     showToastsWith((item) => {
       setList((l) => [...l, item]);
-      setTimeout(() => setList((l) => l.filter((t) => t.id !== item.id)), 3400);
+      setTimeout(() => setList((l) => l.filter((t) => t.id !== item.id)), item.type === 'error' ? 8000 : 3400);
     });
     return () => showToastsWith(() => {});
   }, []);
@@ -170,7 +171,14 @@ export const EmptyRow = ({ span, children }) => <tr><td colSpan={span} className
 
 /** Shows a page once its data is there. q comes from useApi(). */
 export function Loaded({ q, children }) {
-  if (q.data) return children(q.data);
+  if (q.data) {
+    return (
+      <>
+        {q.error && <div className="kept-entry" role="status"><span>This could not be refreshed. You see it as it was at {clockTime(q.at)}.</span><button type="button" className="btn btn-outline btn-sm" onClick={q.reload}>Refresh</button></div>}
+        {children(q.data)}
+      </>
+    );
+  }
   if (q.error) return <div className="card"><h3>This page could not be loaded</h3><p className="form-error">{q.error.message}</p><button type="button" className="btn btn-outline" onClick={q.reload}>Try again</button></div>;
   return <p className="page-subtitle" role="status">Loading…</p>;
 }
@@ -184,6 +192,14 @@ export class PageFault extends Component {
   }
   render() {
     if (!this.state.error) return this.props.children;
-    return <div className="card"><h3>This page has a fault</h3><p className="form-error">{this.state.error.message}</p></div>;
+    // A part of the program that could not be fetched: no connection, or the ERP was updated while this page was open.
+    const notLoaded = /dynamically imported|importing a module|preload/i.test(this.state.error.message);
+    return (
+      <div className="card">
+        <h3>{notLoaded ? 'This page could not be loaded' : 'This page has a fault'}</h3>
+        <p className="form-error">{notLoaded ? 'Check the connection, then load the page again.' : this.state.error.message}</p>
+        <button type="button" className="btn btn-outline" onClick={() => window.location.reload()}>Load the page again</button>
+      </div>
+    );
   }
 }

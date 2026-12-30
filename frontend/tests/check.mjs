@@ -26,6 +26,7 @@ const saved = async (p, text) => { await p.until(has(text)); await p.settled(); 
 const joined = (text) => text.replace(/(\d) × ([\d,.]+) kg/g, '$1\u00a0×\u00a0$2\u00a0kg'); // "4 × 200 kg" never breaks across lines
 const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-6, `${what}: ${a}, expected ${b}`);
 
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const b = await launch();
 const boss = await b.login('Manager'); // only asks the server, to see what was really saved
 const receiptsOf = async (challanNo) => (await boss.api('/qc')).purchase.filter((r) => r.challan_no === challanNo);
@@ -1217,7 +1218,203 @@ const checks = {
     noErrors(other);
   },
 
-  // Last and alone, because it wipes everything the other checks work with.
+  async 'Uploads: a big photo is made smaller and stays right, and every other file arrives byte for byte'() {
+    const lab = await b.login('QC');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-photo-'));
+    // A photo of 3000 x 2250 with some noise, like a camera makes, red at the top and blue at the bottom.
+    const made = (type) => lab.ev(`(() => { const c = document.createElement('canvas'); c.width = 3000; c.height = 2250; const g = c.getContext('2d');
+      const d = g.createImageData(3000, 2250); for (let i = 0; i < d.data.length; i += 4) { const n = Math.random() * 24; const top = i < d.data.length / 2; d.data[i] = top ? 200 + n : 30 + n; d.data[i + 1] = 60 + n; d.data[i + 2] = top ? 30 + n : 200 + n; d.data[i + 3] = 255; }
+      g.putImageData(d, 0, 0); return c.toDataURL('${type}', 0.95).split(',')[1]; })()`);
+    const jpeg = Buffer.from(await made('image/jpeg'), 'base64');
+    // The note a phone adds when it was held upright: turn the photo a quarter to the right.
+    const turned = Buffer.concat([jpeg.subarray(0, 2), Buffer.from('ffe1002245786966000049492a00080000000100120103000100000006000000' + '00000000', 'hex'), jpeg.subarray(2)]);
+    const files = {
+      'photo.jpg': turned, 'broken.jpg': jpeg.subarray(0, 700000).fill(7, 300), 'small.jpg': jpeg.subarray(0, 5000),
+      'report.pdf': Buffer.concat([Buffer.from('%PDF-1.4'), Buffer.from(Array.from({ length: 900000 }, (_, i) => (i * 7919) % 256))])
+    };
+    Object.entries(files).forEach(([name, bytes]) => fs.writeFileSync(path.join(dir, name), bytes));
+    const decide = async (name, challanNo, { keep } = {}) => {
+      await boss.api('/receipts', latex(challanNo));
+      const [{ id }] = await receiptsOf(challanNo);
+      await lab.go('/qc/purchase');
+      await lab.click(`[data-qc-open="${id}"]`);
+      await lab.upload('#qc-file', path.join(dir, name));
+      await lab.until(`!document.querySelector('[data-qc-decision=Approved]').disabled`);
+      if (keep) await lab.click('#upload-keep');
+      const size = await lab.ev(`document.querySelector('#upload-size')?.innerText || ''`);
+      if (name === 'photo.jpg' && !keep) { await sleep(300); await shot(lab, 'photo made smaller'); }
+      await lab.fill('#qc-remarks', 'photo');
+      await lab.press('Approve', '#qc-form');
+      await lab.until(NO_MODAL);
+      await lab.settled();
+      const [{ file_name: savedName }] = await receiptsOf(challanNo);
+      const stored = Buffer.from(await lab.ev(`fetch('/api/qc/${id}/file').then((r) => r.arrayBuffer()).then((a) => { let s = ''; new Uint8Array(a).forEach((x) => { s += String.fromCharCode(x); }); return btoa(s); })`), 'base64');
+      return { size, savedName, stored };
+    };
+    const small = await decide('photo.jpg', 'PHOTO-1');
+    assert.match(small.size, /MB → /);
+    assert.equal(small.savedName, 'photo.jpg');
+    assert.ok(small.stored.length < turned.length * 0.8, `${turned.length} → ${small.stored.length}`);
+    const seen = await lab.ev(`createImageBitmap(new Blob([Uint8Array.from(atob('${small.stored.toString('base64')}'), (c) => c.charCodeAt(0))])).then((i) => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+      const g = c.getContext('2d'); g.drawImage(i, 0, 0); return [i.width, i.height, [...g.getImageData(100, 1200, 1, 1).data], [...g.getImageData(1800, 1200, 1, 1).data]]; })`);
+    assert.deepEqual(seen.slice(0, 2), [1920, 2560], 'upright, and no smaller than needed');
+    assert.ok(seen[3][0] > 150 && seen[3][2] < 100 && seen[2][2] > 150 && seen[2][0] < 100, `the colours are where they were: ${JSON.stringify(seen)}`);
+
+    const kept = await decide('photo.jpg', 'PHOTO-2', { keep: true });
+    assert.ok(kept.stored.equals(turned), 'Keep original: byte for byte');
+    for (const [i, name] of ['report.pdf', 'broken.jpg', 'small.jpg'].entries()) {
+      const { stored } = await decide(name, `PHOTO-${i + 3}`);
+      assert.ok(stored.equals(files[name]), `${name}: byte for byte`);
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    noErrors(lab);
+  },
+
+  async 'Broken connection: a save without an answer is saved once, also after loading the page again'() {
+    const p = await b.login('Manager');
+    const saves = (no) => sales('challans', (c) => c.vehicle_no === no);
+    const fill = async (no) => { await p.go('/sales/challans/new'); await p.fill('.dl-qty', 0.1); await p.fill('#d-vehicle', no); };
+    const lost = async () => {
+      await p.network('unanswered');
+      await p.press('Save as draft', '#doc-form');
+      await p.until(`document.querySelector('#d-error')?.innerText.includes('will not be saved twice')`);
+      await p.until(`document.querySelector('.connection-bar.down')`);
+      assert.ok(await p.ev('window.lostAnswers') >= 2, 'it tried again by itself');
+    };
+    await fill('NET-1');
+    await lost();
+    await shot(p, 'lost connection');
+    assert.equal(await p.ev(`document.querySelector('#d-vehicle').value`), 'NET-1');
+    await p.network('ok');
+    await p.until(`!document.querySelector('.connection-bar')`);
+    await p.press('Save as draft', '#doc-form');
+    await saved(p, 'saved as draft');
+    assert.equal((await saves('NET-1')).length, 1, 'one challan, however often it was sent');
+
+    await fill('NET-2');
+    await lost();
+    await p.reload(); // for example an impatient user, or a phone that was switched off
+    await p.click('[data-kept="continue"]');
+    assert.equal(await p.ev(`document.querySelector('#d-vehicle').value + document.querySelector('.dl-qty').value`), 'NET-20.1');
+    await p.press('Save as draft', '#doc-form');
+    await saved(p, 'saved as draft');
+    assert.equal((await saves('NET-2')).length, 1);
+
+    await fill('NET-3');
+    await lost();
+    await p.network('ok');
+    await p.fill('#d-vehicle', 'NET-3B'); // changed after it was saved
+    await p.press('Save as draft', '#doc-form');
+    await p.until(`document.querySelector('#d-error')?.innerText.includes('${(await saves('NET-3'))[0].dc_no}')`);
+    assert.equal((await saves('NET-3B')).length, 0);
+    noErrors(p);
+  },
+
+  async 'Broken connection: nothing reaches the server, a slow save, and figures that cannot be refreshed'() {
+    const p = await b.login('Manager');
+    await p.go('/purchases/receipts');
+    await p.fill('#g-challan', 'NET-10');
+    await p.fill('#g-vehicle', 'V');
+    await p.network('off');
+    await p.press('Save draft', '#grn-form');
+    await p.until(has('will not be saved twice'));
+    assert.equal(await p.ev(`document.querySelector('#g-challan').value`), 'NET-10');
+    await p.network(4500);
+    await p.until(`!document.querySelector('.connection-bar')`);
+    await p.press('Save draft', '#grn-form');
+    await p.until(`document.querySelector('.connection-bar.slow')`);
+    await saved(p, 'saved as draft');
+    assert.equal((await boss.api('/receipts/form')).drafts.filter((d) => d.challan_no === 'NET-10').length, 1);
+    assert.equal(await p.ev(`document.querySelectorAll('.connection-bar, .kept-entry').length`), 0, 'a saved entry is not offered again');
+
+    await p.network('ok');
+    await p.go('/overview?d=overview');
+    await p.network('off');
+    await p.ev(`document.dispatchEvent(new Event('visibilitychange'))`);
+    await p.until(has('could not be refreshed'));
+    await shot(p, 'figures not refreshed');
+    await p.network('ok');
+    await p.until(`!document.body.innerText.includes('could not be refreshed')`);
+
+    await p.network('off');
+    await p.ev(`{ const e = document.querySelector('[data-page="qc"]'); e.click(); }`);
+    await p.until(`document.querySelector('.connection-bar.down')`);
+    await p.network('ok');
+    await p.until(has('QC Dashboard'));
+    await p.until(`document.querySelectorAll('#main-content table').length > 0`);
+    noErrors(p);
+  },
+
+  async 'Unfinished entries: offered after a refresh to the same user only, and the sign-in can end in between'() {
+    const p = await b.login('Manager');
+    const forms = [
+      ['/purchases/receipts', '#g-remarks'], ['/production?line=Line%202', '#b-remarks'], ['/sales/invoices/new', '#d-notes'], ['/purchases/bom/new', '#bom-desc']
+    ];
+    for (const [address, field] of forms) {
+      await p.go(address);
+      assert.equal(await p.ev(`document.querySelectorAll('.kept-entry').length`), 0, `${address}: nothing kept yet`);
+      await p.fill(field, 'half done');
+      await p.reload();
+      assert.equal(await p.ev(`document.querySelector('${field}').value`), '', 'only offered, not filled in');
+      await p.click('[data-kept="continue"]');
+      assert.equal(await p.ev(`document.querySelector('${field}').value`), 'half done', address);
+      if (field === '#g-remarks') await shot(p, 'unfinished entry');
+      await p.reload();
+      await p.click('[data-kept="discard"]');
+      await p.reload();
+      assert.equal(await p.ev(`document.querySelectorAll('.kept-entry').length`), 0, `${address}: discarded`);
+    }
+
+    await p.go('/sales/challans/new');
+    await p.fill('.dl-qty', 0.1);
+    await p.fill('#d-vehicle', 'NET-20');
+    await p.ev(`fetch('/api/logout', { method: 'POST' })`);
+    await p.press('Save as draft', '#doc-form');
+    await p.until(`document.querySelector('.login-over #login-form')`);
+    await shot(p, 'sign-in ended');
+    assert.equal(await p.ev(`document.querySelector('#login-email').value`), 'manager@petrochem.in');
+    await p.fill('#login-password', 'petro123');
+    await p.click('#login-form [type=submit]');
+    await p.until(`!document.querySelector('#login-form')`);
+    assert.equal(await p.ev(`document.querySelector('#d-vehicle').value`), 'NET-20', 'still typed');
+    await p.press('Save as draft', '#doc-form');
+    await saved(p, 'saved as draft');
+    assert.equal((await sales('challans', (c) => c.vehicle_no === 'NET-20')).length, 1);
+
+    await p.go('/purchases/receipts');
+    await p.fill('#g-remarks', 'from the manager');
+    await p.ev(`fetch('/api/logout', { method: 'POST' })`);
+    await p.click('[data-page="overview"]');
+    await p.until(`document.querySelector('.login-over #login-form')`);
+    await p.click('[data-demo-role="Operator"]');
+    await p.click('#login-form [type=submit]');
+    await p.until(`document.querySelector('#quick-receive')`);
+    await p.go('/purchases/receipts');
+    assert.equal(await p.ev(`document.querySelectorAll('.kept-entry').length`), 0, 'not offered to someone else');
+    await p.click('#logout-btn');
+    await p.until(`document.querySelector('#login-form')`);
+    assert.equal(await p.ev(`Object.keys(localStorage).filter((k) => k.startsWith('erp-kept')).length`), 0, 'logging out removes them');
+    noErrors(p);
+  },
+
+  // The last two run alone, because every other check needs the server and its data.
+  async 'Restart: the server is killed while someone saves, and the entry is saved once'() {
+    const p = await b.login('Manager');
+    await p.go('/sales/challans/new');
+    await p.fill('.dl-qty', 0.1);
+    await p.fill('#d-vehicle', 'NET-30');
+    const back = b.restart(2500);
+    await p.press('Save as draft', '#doc-form');
+    await p.until(`document.querySelector('#d-error')?.innerText.includes('will not be saved twice')`);
+    await back;
+    await p.until(`!document.querySelector('.connection-bar')`);
+    await p.press('Save as draft', '#doc-form'); // still signed in
+    await saved(p, 'saved as draft');
+    assert.equal((await sales('challans', (c) => c.vehicle_no === 'NET-30')).length, 1);
+    noErrors(p);
+  },
+
+  // It wipes everything the other checks work with.
   async 'Reset demo: the manager gets fresh sample data'() {
     await boss.click('#reset-db-btn');
     await saved(boss, 'Demo data rebuilt');
@@ -1238,9 +1435,9 @@ try {
   // The two Sales checks measure the same tank, so they take turns.
   const inTurn = async (list) => { for (const check of list) await run(check); };
   const isSales = ([name]) => name.startsWith('Sales:');
-  const together = all.slice(0, -1);
+  const together = all.slice(0, -2);
   await Promise.all([inTurn(together.filter(isSales)), ...together.filter((c) => !isSales(c)).map(run)]);
-  await run(all.at(-1));
+  await inTurn(all.slice(-2));
 } finally {
   await b.close();
 }

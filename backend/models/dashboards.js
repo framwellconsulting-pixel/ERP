@@ -37,6 +37,7 @@ export function saveDashboard(payload) {
 
 export function deleteDashboard(id) {
   return transaction(() => {
+    if (!row('SELECT 1 AS x FROM dashboards WHERE id = ?', [Number(id)])) throw new Error('This dashboard no longer exists.');
     run('DELETE FROM dashboards WHERE id = ?', [Number(id)]);
     return { ok: true };
   });

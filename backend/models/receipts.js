@@ -1,6 +1,6 @@
 // Goods receipts: raw material arriving at the gate.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { nowStamp, nextDocNo, yearly, round2, round3, QC_TAG, MATERIALS, isInLitres, lotNumber, materialInfo, ownQty } from './common.js';
+import { nowStamp, nextDocNo, yearly, round2, round3, QC_TAG, MATERIALS, MAX, checkNumber, fieldText, isInLitres, lotNumber, materialInfo, ownQty } from './common.js';
 import { latestPurchaseRate, receivingTank, spaceError } from './stock.js';
 import { getOpenPoItems } from './purchaseOrders.js';
 import { checkMayFinish } from './corrections.js';
@@ -17,35 +17,27 @@ const COST_OPEN_SQL = `SELECT ${RECEIPT_COLUMNS}, s.name AS supplier_name FROM g
   LEFT JOIN raw_material_lots l ON l.lot_no = g.lot_no
   WHERE g.status = 'Confirmed' AND g.qc_result != 'Rejected' AND (l.id IS NULL OR l.remaining_qty >= l.received_qty - 1e-9)`;
 
-const BAD_COST = 'Rate, freight and tax must be plain numbers.';
-
 // Rate per unit of the material (MT, kg or L), with freight and tax spread over the load.
 function landedRate(material, netMt, { rate, freight, tax }) {
   const units = ownQty(material, netMt);
-  const landed = units > 0 ? rate + (freight + tax) / units : rate;
-  if (!Number.isFinite(landed)) throw new Error(BAD_COST);
-  return landed;
+  return units > 0 ? rate + (freight + tax) / units : rate;
 }
 
 // What arrived. Diesel is entered in litres and kept in thousands of litres, everything else is weighed.
 // Only the fields of its own kind count, so a draft whose material changes keeps no quantity of the other kind.
 function quantityOf(payload) {
-  const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
   if (isInLitres(payload.material)) {
-    return { grossKg: 0, tareKg: 0, netMt: round3(number(payload.litres)) / 1000, challanQty: round3(number(payload.challanLitres)) / 1000 };
+    return { grossKg: 0, tareKg: 0, netMt: round3(checkNumber(payload.litres, 'The litres received', MAX.truckKg)) / 1000, challanQty: round3(checkNumber(payload.challanLitres, 'The litres on the challan', MAX.truckKg)) / 1000 };
   }
-  const [grossKg, tareKg] = [number(payload.grossKg), number(payload.tareKg)];
-  return { grossKg, tareKg, netMt: Math.max(0, (grossKg - tareKg) / 1000), challanQty: payload.challanQty };
+  const [grossKg, tareKg] = [checkNumber(payload.grossKg, 'The gross weight', MAX.truckKg), checkNumber(payload.tareKg, 'The tare weight', MAX.truckKg)];
+  return { grossKg, tareKg, netMt: Math.max(0, (grossKg - tareKg) / 1000), challanQty: checkNumber(payload.challanQty, 'The quantity on the challan', MAX.truckKg / 1000) };
 }
 
 // Money to the paisa; a blank is 0.
 function costsOf({ rate, freight, tax }) {
-  const money = (value) => {
-    const amount = Number(value || 0);
-    if (!Number.isFinite(amount) || !Number.isFinite(round2(amount))) throw new Error(BAD_COST);
-    return round2(amount);
+  return {
+    rate: round2(checkNumber(rate, 'The rate', MAX.rate)), freight: round2(checkNumber(freight, 'Freight', MAX.charges)), tax: round2(checkNumber(tax, 'The tax', MAX.charges))
   };
-  return { rate: money(rate), freight: money(freight), tax: money(tax) };
 }
 
 // The gate enters no costs. What someone else entered on the draft stays while the draft is for the same goods.
@@ -65,7 +57,6 @@ export function correctReceiptCosts(id, payload) {
     if (!grn) throw new Error('The cost of this receipt can no longer be changed: some of its lot is used, or QC rejected it.');
     const costs = costsOf(payload);
     if (!(costs.rate > 0)) throw new Error('Enter the rate; it must be more than ₹ 0.');
-    if (costs.freight < 0 || costs.tax < 0) throw new Error('Charges cannot be negative.');
     const landed = landedRate(grn.material, grn.net_mt, costs);
     run('UPDATE goods_receipts SET rate = ?, freight = ?, non_claimable_tax = ?, landed_cost_per_unit = ? WHERE id = ?',
       [costs.rate, costs.freight, costs.tax, landed, grn.id]);
@@ -117,9 +108,9 @@ export function saveReceipt(payload) {
     const costs = payload.atGate ? costsAtGate(payload, draft) : costsOf(payload);
     const { rate, freight, tax } = costs;
     const landed = landedRate(payload.material, netMt, costs);
-    if ([grossKg, tareKg, netMt, rate, freight, tax, Number(challanQty) || 0].some((n) => n < 0)) {
-      throw new Error('Weights, litres, rate and charges cannot be negative.');
-    }
+    const challanNo = fieldText(payload.challanNo, 'The challan number', 40);
+    const vehicleNo = fieldText(payload.vehicleNo, 'The vehicle number', 30);
+    const remarks = fieldText(payload.remarks, 'The remarks', 500);
     if (payload.isConfirm && isInLitres(payload.material) && !(netMt > 0)) throw new Error('Enter the litres received; it must be more than 0.');
     if (payload.isConfirm && (netMt <= 0 || grossKg < tareKg)) {
       throw new Error('Net received quantity must be greater than zero and gross weight must exceed tare weight.');
@@ -127,9 +118,8 @@ export function saveReceipt(payload) {
     // The tank is picked when the receipt is confirmed; a draft has none yet.
     const tank = payload.isConfirm ? receivingTank(payload.material) : null;
     if (payload.isConfirm) {
-      if (!String(payload.challanNo || '').trim() || !String(payload.vehicleNo || '').trim()) {
-        throw new Error('Enter the challan number and the vehicle number.');
-      }
+      if (!isInLitres(payload.material) && !tareKg) throw new Error('Enter the tare weight. Without it the empty truck would count as material.');
+      if (!challanNo || !vehicleNo) throw new Error('Enter the challan number and the vehicle number.');
       if (!(rate > 0)) throw new Error('Enter the rate; it must be more than ₹ 0.');
       if (!tank) throw new Error(`There is no storage tank for ${payload.material}.`);
       if (tank.free + 1e-9 < netMt) throw spaceError(tank, netMt, `No tank has room for this load. ${tank.name}`);
@@ -150,9 +140,9 @@ export function saveReceipt(payload) {
         test_cert_name, qc_result, tank_id, remarks, status, created_at, id, reopened_by, received_by)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
-        grnNo, lotNo, payload.material, payload.supplierId, payload.challanNo, payload.vehicleNo,
+        grnNo, lotNo, payload.material, Number(payload.supplierId), challanNo, vehicleNo,
         challanQty, grossKg, tareKg, netMt, rate, freight, tax, landed, old.grade_viscosity ?? null, old.temp_c ?? null,
-        old.test_cert_name ?? null, qcResult, tank?.id ?? null, payload.remarks, status, receivedAt, corrected?.id, corrected?.reopened_by, corrected?.received_by
+        old.test_cert_name ?? null, qcResult, tank?.id ?? null, remarks, status, receivedAt, corrected?.id, corrected?.reopened_by, corrected?.received_by
       ]
     );
 
@@ -183,7 +173,7 @@ export function saveReceipt(payload) {
         `INSERT INTO raw_material_lots (lot_no, material, supplier_id, tank_id, received_qty, remaining_qty, unit,
           landed_rate, received_at, qc_status) VALUES (?,?,?,?,?,?,?,?,?,?)`,
         [
-          lotNo, payload.material, payload.supplierId, tank.id, qtyForLot, qtyForLot,
+          lotNo, payload.material, Number(payload.supplierId), tank.id, qtyForLot, qtyForLot,
           materialInfo(payload.material).unit, landed, receivedAt, QC_TAG
         ]
       );
