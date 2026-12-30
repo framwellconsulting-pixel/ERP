@@ -143,6 +143,7 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - **Something floating over a button.** Messages at the bottom right swallowed clicks on the button under them. They now let clicks through.
 - **Pop-ups staying open over another page** (Back button). Use `Modal`, which closes itself.
 - **`dangerouslySetInnerHTML`.** Names and remarks could run as code. React shows text safely without it.
+- **Trusting today's date in a test.** `npm test` always runs as 30 December 2026, 15:00 in India (`backend/tests/helpers/clock.mjs`), because the sample plant depends on the day and hour.
 - **Changing the demo's random picks.** The order matters; run `npm test` after touching `backend/storage/demo.js`.
 
 ## 4. Known limits (not bugs to report again)
