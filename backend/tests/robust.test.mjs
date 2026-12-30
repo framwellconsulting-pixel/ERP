@@ -132,3 +132,12 @@ test('ordinary entries still go through, and hidden characters are taken out', a
   await saved('/purchase-orders', { ...order, meta: null });
   await saved('/receipts', { ...receipt, rate: '', freight: null, challanQty: '' });
 });
+
+test('lists find the rows of a batch, invoice or order through an index', async () => {
+  const { handle } = await initializedEnv();
+  [['batch_materials', 'batch_id'], ['invoice_items', 'invoice_id'], ['payments', 'invoice_id'], ['invoices', 'dc_id'], ['dc_items', 'dc_id'],
+    ['po_items', 'po_id'], ['goods_receipts', 'po_item_id'], ['bom_components', 'bom_id'], ['qc_requests', 'ref_id']].forEach(([table, column]) => {
+    const [plan] = handle.prepare(`EXPLAIN QUERY PLAN SELECT * FROM ${table} WHERE ${column} = 1`).all();
+    assert.match(plan.detail, /USING INDEX/, `${table}.${column}`);
+  });
+});

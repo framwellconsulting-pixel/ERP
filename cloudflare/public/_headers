@@ -1,0 +1,4 @@
+# These file names change with every version, so a browser need not ask for them again. One day and not longer: a file
+# that no longer exists is answered with the page of the app, and a browser would keep that answer too.
+/assets/*
+  Cache-Control: public, max-age=86400

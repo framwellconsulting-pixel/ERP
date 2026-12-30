@@ -394,4 +394,10 @@ export function createSchema() {
   addColumn('customers', 'address', 'TEXT');
   ['customers', 'delivery_challans', 'invoices'].forEach((table) => addColumn(table, 'ship_to', 'TEXT'));
   ['delivery_challans', 'invoices'].forEach((table) => addColumn(table, 'bill_to', 'TEXT'));
+  // Lists look these up for every row. Without an index each look-up reads the whole table, and Cloudflare limits the rows read per day.
+  Object.entries({
+    batch_materials: ['batch_id'], goods_receipts: ['po_item_id', 'lot_no'], bom_components: ['bom_id'], po_items: ['po_id'],
+    invoices: ['dc_id', 'customer_id'], invoice_items: ['invoice_id'], payments: ['invoice_id'], dc_items: ['dc_id'],
+    sales_returns: ['invoice_id'], sr_items: ['sr_id'], credit_notes: ['invoice_id', 'customer_id'], qc_requests: ['ref_id']
+  }).forEach(([table, columns]) => columns.forEach((column) => exec(`CREATE INDEX IF NOT EXISTS ${table}_by_${column} ON ${table} (${column})`)));
 }
