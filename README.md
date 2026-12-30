@@ -80,7 +80,7 @@ Cloudflare is connected to this repository. Each push to `frontend-backend` is t
 
 The settings are under **Settings > Build**: build command `bash deploy.sh --check`, deploy command `bash deploy.sh --tested`, preview builds off.
 
-The online version starts with an empty database and the six demo accounts above. **Their password is public, so do not enter real business data there.** `cloudflare/` holds only what differs from the normal server: the database, the uploaded files and the error log. Cloudflare keeps 30 days of history of the database, but the ERP has no command yet to go back to an earlier moment.
+The online version starts with an empty database and the six demo accounts above. **Their password is public, so do not enter real business data there.** `cloudflare/` holds only what differs from the normal server: the database, the uploaded files and the error log. QC reports go into the private R2 bucket `plant-erp-files`. Cloudflare keeps 30 days of history of the database, but the ERP has no command yet to go back to an earlier moment. That history does not cover the files.
 
 ## Test
 

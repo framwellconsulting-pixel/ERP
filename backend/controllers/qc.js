@@ -7,9 +7,9 @@ import { forRole } from '../views/forRole.js';
 export const list = (req, res) => res.json(forRole(req.user, { ...qc.getQcRequests(), counts: qc.qcPendingCounts(), correcting: beingCorrected() }));
 export const counts = (req, res) => res.json(qc.qcPendingCounts());
 
-export function report(req, res) {
+export async function report(req, res) {
   const file = qc.getQcFile(req.params.id);
-  if (!file?.file_key || !sendFile(res, file.file_key, file.file_name)) res.status(404).json({ error: 'No copy of this file is stored.' });
+  if (!file?.file_key || !await sendFile(res, file.file_key, file.file_name)) res.status(404).json({ error: 'No copy of this file is stored.' });
 }
 
 const notAForm = () => Object.assign(new Error('Not a form'), { status: 400 });
@@ -27,16 +27,17 @@ export async function readDecision(req, res, next) {
   next();
 }
 
-// The report is stored first and the decision second; if the decision is refused, the file goes again.
+// The report is stored first, because the save itself cannot wait for anything. next() runs the whole decision.
+// If it was refused, or an earlier try had saved it already, this file goes again.
+export async function storeReport(req, res, next) {
+  const { fileName } = req.body;
+  req.file = fileName ? await saveFile(fileName, req.fileBytes) : {};
+  next();
+  if (!req.fileUsed || res.statusCode !== 200) await deleteFile(req.file.fileKey);
+}
+
 export function decide(req, res) {
   const { decision, remarks, fileName } = req.body;
-  const file = fileName ? saveFile(fileName, req.fileBytes) : {};
-  let result;
-  try {
-    result = qc.decideQc({ ...file, fileName, requestId: req.params.id, decision, remarks, decidedBy: req.user.name, role: req.user.role });
-  } catch (err) {
-    deleteFile(file.fileKey);
-    throw err;
-  }
-  res.json(result);
+  res.json(qc.decideQc({ ...req.file, fileName, requestId: req.params.id, decision, remarks, decidedBy: req.user.name, role: req.user.role }));
+  req.fileUsed = true;
 }

@@ -24,7 +24,7 @@ export class Plant extends DurableObject {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       openDatabase(ctx.storage);
-      openFiles();
+      openFiles(env.FILES);
       prepareDatabase({ demo: SAMPLE_PLANT });
       await prepareUsers({ demo: true });
     });

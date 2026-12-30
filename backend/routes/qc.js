@@ -10,6 +10,6 @@ const readForm = express.raw({ type: 'multipart/form-data', limit: `${MAX_FILE_M
 router.get('/qc', qcStaff, qc.list);
 router.get('/qc/counts', everyone, qc.counts);
 router.get('/qc/:id/file', qcStaff, qc.report);
-router.post('/qc/:id/decision', allow(...qcRoles), readForm, qc.readDecision, saveOnce(qc.decide));
+router.post('/qc/:id/decision', allow(...qcRoles), readForm, qc.readDecision, qc.storeReport, saveOnce(qc.decide));
 
 export default router;

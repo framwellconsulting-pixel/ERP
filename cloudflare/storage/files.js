@@ -1,33 +1,40 @@
-// The uploaded files on Cloudflare (QC reports). They are kept in the database in pieces of 1 MB, because one row can
-// hold 8 MB at most. So a file and the decision it belongs to are saved together, and no other storage is needed.
+// The uploaded files on Cloudflare (QC reports): in the private R2 bucket named in cloudflare.config.ts.
+// Same functions as backend/storage/files.js, but here they have to be waited for.
 import { checkFile, sendBytes } from '../../backend/storage/fileTypes.js';
-import { exec, rows, run } from './db.js';
+import { logError } from './log.js';
 
 export { MAX_FILE_MB } from '../../backend/storage/fileTypes.js';
 
-const PIECE = 1048576;
+let bucket = null;
+export function openFiles(r2Bucket) { bucket = r2Bucket; }
 
-export function openFiles() {
-  exec('CREATE TABLE IF NOT EXISTS file_pieces (file_key TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (file_key, n))');
-}
-
-export function saveFile(name, bytes) {
+export async function saveFile(name, bytes) {
   const saved = checkFile(name, bytes);
-  for (let n = 0; n * PIECE < bytes.length; n += 1) {
-    run('INSERT INTO file_pieces (file_key, n, bytes) VALUES (?,?,?)', [saved.fileKey, n, new Uint8Array(bytes.subarray(n * PIECE, (n + 1) * PIECE)).buffer]);
+  try {
+    await bucket.put(saved.fileKey, bytes, { httpMetadata: { contentType: saved.fileType } });
+  } catch (err) {
+    logError('Storing a file in R2', err);
+    throw new Error('The file could not be stored, so nothing was saved. Try again.');
   }
   return saved;
 }
 
-export function deleteFile(key) {
-  if (key) run('DELETE FROM file_pieces WHERE file_key = ?', [key]);
+export async function deleteFile(key) {
+  // A file that stays behind belongs to nothing and shows nowhere, so this never fails the request.
+  if (key) await bucket.delete(key).catch((err) => logError(`Deleting ${key} from R2`, err));
 }
 
-export function sendFile(res, key, name) {
-  const pieces = rows('SELECT bytes FROM file_pieces WHERE file_key = ? ORDER BY n', [key]);
-  if (!pieces.length) return false;
-  sendBytes(res, key, name, Buffer.concat(pieces.map((p) => Buffer.from(p.bytes))));
+export async function sendFile(res, key, name) {
+  const file = await bucket.get(key);
+  if (!file) return false;
+  sendBytes(res, key, name, Buffer.from(await file.arrayBuffer()));
   return true;
 }
 
-export const deleteAllFiles = () => exec('DELETE FROM file_pieces');
+export async function deleteAllFiles() {
+  for (;;) {
+    const { objects } = await bucket.list();
+    if (!objects.length) return;
+    await bucket.delete(objects.map((o) => o.key));
+  }
+}
