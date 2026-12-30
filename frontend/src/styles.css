@@ -139,6 +139,23 @@ body {
   gap: 14px;
 }
 
+.password-field { position: relative; }
+.password-field input { width: 100%; padding-right: 46px; }
+.password-field input::-ms-reveal { display: none; } /* Edge has an eye of its own */
+.password-field button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.password-field button:hover { color: var(--text); }
+
 .demo-accounts {
   margin-top: 20px;
   padding-top: 16px;

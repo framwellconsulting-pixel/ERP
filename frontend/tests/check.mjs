@@ -93,6 +93,12 @@ const checks = {
     await p.until(`document.querySelector('[data-demo-role]')`);
     await p.fill('#login-email', 'manager@petrochem.in');
     await p.fill('#login-password', 'wrong');
+    const shown = () => p.ev(`[document.querySelector('#login-password').type, document.querySelector('#login-password').value, document.querySelector('#show-password').ariaLabel].join()`);
+    await p.click('#show-password');
+    assert.equal(await shown(), 'text,wrong,Hide password');
+    await shot(p, 'password shown');
+    await p.click('#show-password');
+    assert.equal(await shown(), 'password,wrong,Show password');
     await p.click('#login-form [type=submit]');
     await p.until(`document.querySelector('.login-form .form-error')`);
     await p.click('[data-demo-role="Manager"]');
