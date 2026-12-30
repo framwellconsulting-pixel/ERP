@@ -170,6 +170,7 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 
 - `backend/routes/` the addresses and who may use them · `backend/controllers/` take the request and send the answer, no rules in here · `backend/models/` all rules, calculations and SQL · `backend/views/` which prices each role may see
 - **A new column:** put it in `backend/storage/schema.js` and add an `addColumn` line there, so existing databases get it too
+- `cloudflare/storage/` the same four files (`db.js`, `files.js`, `log.js`, `backups.js`) for Cloudflare. A function added to one in `backend/storage/` must be added there too. Its database takes at most 100 values per query and has no `BEGIN`: use `transaction()`
 - `backend/storage/db.js` the only file that opens the database · `backend/storage/files.js` the only file that stores uploads · `backend/config.js` the settings
 - **A new address:** model function first (with a test), then a one-line controller, then the route with one of the groups from `backend/middleware/access.js` in front
 - `shared/plant.js` what server and screens both need (roles, lines, materials, container totals, tax totals, lot numbers, dates)

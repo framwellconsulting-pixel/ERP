@@ -7,9 +7,16 @@ node_modules/
 *.db
 
 # Internal, not for a public repository
-docs/Cloudflare-Hosting-Cost-Summary.pdf
+docs/Cloudflare-Hosting-Cost-Summary*
 
 # The server database and uploaded files
 data/
 *.db-wal
 *.db-shm
+
+# Cloudflare builds and local state
+.cloudflare/
+.wrangler/
+.env
+.env.*
+.dev.vars*

@@ -45,11 +45,20 @@ export default function SalesForm({ tab }) {
     <Loaded q={q}>
       {(ctx) => {
         const source = findSource(tab, ctx, id, params);
+        // A challan is for goods. An invoice can also be for HCl, water or an item added here.
+        if (tab === 'challans' && !ctx.products.length) return <NoProducts />;
         return source.missing ? <NoLongerOpen tab={tab} /> : <Form tab={tab} ctx={ctx} source={source} />;
       }}
     </Loaded>
   );
 }
+
+const NoProducts = () => (
+  <div className="card">
+    <h2>New delivery challan</h2>
+    <p className="page-subtitle">No products are set up yet, so there is nothing to dispatch.</p>
+  </div>
+);
 
 function NoLongerOpen({ tab }) {
   const navigate = useNavigate();
@@ -86,7 +95,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
   const toLines = (items) => items.map((it) => ({ productId: it.product_id, qty: text(it.qty || ''), rate: text(it.rate) }));
   const termsOf = (customer) => (TERMS.some(([days]) => days === customer?.terms_days) ? customer.terms_days : null);
 
-  const [lines, setLines] = useState(() => (extra ? [newLine(charges[0])] : doc ? toLines(doc.items) : [newLine(products[0])]));
+  const [lines, setLines] = useState(() => (extra ? [newLine(charges[0])] : doc ? toLines(doc.items) : [newLine(addable[0])]));
   const { form, set, bind } = useForm(() => {
     const customerId = doc ? doc.customer_id : customers[0]?.id;
     const terms = termsOf(customers.find((c) => c.id === customerId)) ?? 0;

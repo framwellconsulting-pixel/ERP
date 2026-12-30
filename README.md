@@ -65,6 +65,26 @@ With real data, the server copies the database and the QC reports when it starts
 
 Faults are written to `logs/errors.log` in the data folder.
 
+## Put it online (Cloudflare)
+
+```
+npx cf auth login     # once
+./deploy.sh           # in Git Bash: tests, build, deploy, then checks that the site answers
+```
+
+If a step fails, it stops and the site stays as it was. `./deploy.sh --check` does everything except putting it online. A deployment never changes the entries in the online database.
+
+### Automatically, on every push
+
+`.github/workflows/deploy.yml` runs the tests on GitHub for each push to `frontend-backend`, and puts the site online only if they pass. A pull request is tested, never put online. It needs a key once:
+
+1. In the Cloudflare dashboard, open **Manage account > Account API tokens** and create a token from **Edit Cloudflare Workers**, limited to this account.
+2. In the GitHub repository, open **Settings > Secrets and variables > Actions** and add two secrets: `CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`.
+
+The result is in the **Actions** tab, which also has a **Run workflow** button once the file is on the main branch.
+
+The online version starts with an empty database and the six demo accounts above. **Their password is public, so do not enter real business data there.** `cloudflare/` holds only what differs from the normal server: the database, the uploaded files and the error log. Cloudflare keeps 30 days of history of the database, but the ERP has no command yet to go back to an earlier moment.
+
 ## Test
 
 | Command | What it does |
@@ -93,6 +113,8 @@ backend/             the server (Express), in MVC layers
   middleware/        sign-in check, roles, error messages
   storage/           the database, its tables, uploaded files and the demo data
   tests/             checks the rules, sign-in and roles
+cloudflare/          what is different when it runs on Cloudflare
+deploy.sh            tests it and puts it on Cloudflare
 shared/              calculations the server and the screens both need (roles, lines, container totals, GST, dates)
 old-app/             the earlier browser-only version
 docs/                QA guide, original plan and wireframes

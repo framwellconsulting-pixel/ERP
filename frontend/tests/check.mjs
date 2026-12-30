@@ -54,6 +54,17 @@ const noQualitySection = async (p, where) => assert.ok(!/quality|storage|grade|v
 const asked = (p) => p.ev(`performance.getEntriesByType('resource').map((r) => r.name).filter((n) => n.includes('/api/')).join(' ')`);
 
 const checks = {
+  async 'A new database without products or customers: the sales forms still open'() {
+    const p = await b.login('Accountant');
+    await p.ev(`{ const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (!String(a[0]).endsWith('/api/sales')) return r;
+      const data = await r.json(); return Response.json({ ...data, customers: [], products: [], invoices: [], challans: [], finishedStock: {} }); }; }`);
+    await p.go('/sales/invoices/new');
+    assert.ok((await p.ev(`document.querySelector('.dl-prod').innerText`)).includes('HCl'), 'an invoice can still be for HCl');
+    await p.go('/sales/challans/new');
+    assert.match(await p.text(MAIN), /No products are set up yet/);
+    noErrors(p);
+  },
+
   async 'Every page opens, on a computer and on a phone'() {
     const p = await b.login('Manager');
     assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales', 'report']);
