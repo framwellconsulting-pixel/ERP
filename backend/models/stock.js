@@ -1,6 +1,6 @@
 // Stock on hand, rates, lots and tank space.
 import { rows, row } from '../storage/db.js';
-import { MATERIALS, QC_TAG, materialInfo, round2, tankText } from './common.js';
+import { BITUMEN, BITUMEN_NAMES, QC_TAG, materialInfo, round2, tankText } from './common.js';
 
 // Landed rate (freight and tax included) of the newest accepted lot: for costing only.
 export function latestRate(material) {
@@ -24,7 +24,7 @@ export function latestPurchaseRate(material, supplierId = null) {
 }
 
 export function availableStock(material) {
-  if (material.toLowerCase() === 'bitumen') {
+  if (material.toLowerCase() === BITUMEN.toLowerCase()) {
     return row("SELECT COALESCE(SUM(current_mt), 0) AS q FROM tanks WHERE category = 'bitumen'").q;
   }
   return row(
@@ -54,16 +54,14 @@ export function spaceError(space, needed, what) {
   return new Error(`${what} has only ${tankText(space, Math.max(0, space.free))} free${reservedNote}; ${tankText(space, needed, 2)} is needed.`);
 }
 
-const TANK_OF = { Bitumen: 'bitumen', Polymer: 'polymer', Diesel: 'diesel' }; // the rest goes into the chemical store
-
 /** The tank a receipt of this material goes into: the one with the most free space, or null if there is no such tank. */
 export function receivingTank(material) {
-  return rows('SELECT * FROM tanks WHERE category = ? ORDER BY id', [TANK_OF[material] || 'chemical'])
+  return rows('SELECT * FROM tanks WHERE category = ? ORDER BY id', [materialInfo(material).tank || 'chemical'])
     .map((t) => ({ ...t, ...tankSpace(t) })).sort((a, b) => b.free - a.free)[0] || null;
 }
 
 // ownQty() in SQL, for goods receipts (alias g).
-const OWN_QTY_SQL = `CASE WHEN g.material IN (${MATERIALS.filter((m) => m.unit === 'MT').map((m) => `'${m.name}'`)}) THEN g.net_mt ELSE g.net_mt * 1000 END`;
+const OWN_QTY_SQL = `CASE WHEN g.material IN (${BITUMEN_NAMES.map((name) => `'${name}'`)}) THEN g.net_mt ELSE g.net_mt * 1000 END`;
 
 // Spot receipts (no PO) waiting for QC: incoming material the planner must not order again.
 export function underQcSpotQty(material) {

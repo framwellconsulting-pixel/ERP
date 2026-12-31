@@ -1,7 +1,7 @@
 // Finished products, and the extra items that can only be billed: HCl, water, and those people add on an invoice.
 import { rows, row, run, transaction } from '../storage/db.js';
 import { ITEM_UNITS } from '../../shared/plant.js';
-import { MAX, checkNumber, fieldText, round2 } from './common.js';
+import { MAX, checkNumber, fieldText, lineInfo, round2 } from './common.js';
 
 // Extra items sit in the products table under this category instead of a tank. Billing them moves no stock,
 // because no tank holds them, and their quantities are never added to the tonnes.
@@ -16,6 +16,45 @@ export const getProducts = () => rows('SELECT * FROM products WHERE tank_categor
 export const getChargeItems = () => rows('SELECT * FROM products WHERE tank_category = ? ORDER BY id', [CHARGE]);
 export const isProduct = (id) => Boolean(row('SELECT 1 AS x FROM products WHERE id = ? AND tank_category != ?', [Number(id), CHARGE]));
 
+function checkHsn(value, what) {
+  const hsn = fieldText(value, `${what}: the HSN code`);
+  if (hsn && !/^(\d{4}|\d{6}|\d{8})$/.test(hsn)) throw new Error('The HSN / SAC code must have 4, 6 or 8 digits, or be left empty.');
+  return hsn;
+}
+
+const USED_IN = ['invoice_items', 'dc_items', 'so_items', 'quote_items', 'sr_items', 'boms', 'subscriptions'];
+const isUsed = (p) => USED_IN.some((table) => row(`SELECT 1 AS x FROM ${table} WHERE product_id = ? LIMIT 1`, [p.id]))
+  || Boolean(row('SELECT 1 AS x FROM production_batches WHERE line = ? AND grade = ? LIMIT 1', [p.line, p.grade]));
+
+/** Adds a product, which is a grade that one line makes, or changes the one with this id. Without a rate, it is typed on each invoice. */
+export function saveProduct(payload) {
+  return transaction(() => {
+    const old = payload.id ? row('SELECT * FROM products WHERE id = ? AND tank_category != ?', [Number(payload.id), CHARGE]) : null;
+    if (payload.id && !old) throw new Error('Product not found.');
+    const line = lineInfo(payload.line);
+    if (!line) throw new Error('Select the line that makes the product.');
+    const [name, grade] = [[payload.name, 'The product name', 80], [payload.grade, 'The grade', 40]].map(([value, what, max]) => {
+      const text = fieldText(value, what, max).replace(/\s+/g, ' ');
+      if (!text) throw new Error(`${what} is missing.`);
+      return text;
+    });
+    if (old && (old.line !== line.id || old.grade !== grade) && isUsed(old)) throw new Error(`${old.name} is already used, so its line and grade cannot be changed.`);
+    const taken = [name, grade].map((x) => x.toLowerCase());
+    const same = rows('SELECT name, grade FROM products WHERE id IS NOT ?', [old?.id ?? null]).find((p) => [p.name, p.grade].some((x) => taken.includes(x.toLowerCase())));
+    if (same) throw new Error(`There is already a product ${same.name} with the grade ${same.grade}. Use another name and grade.`);
+    const rate = round2(checkNumber(payload.rate, 'The rate', MAX.rate));
+    const hsn = checkHsn(payload.hsn, 'Product');
+    if (old) {
+      run('UPDATE products SET name = ?, line = ?, grade = ?, tank_category = ?, rate = ?, hsn = ? WHERE id = ?', [name, line.id, grade, line.output, rate, hsn, old.id]);
+      return { productId: old.id };
+    }
+    run("INSERT INTO products (code, name, line, grade, tank_category, unit, rate, hsn) VALUES ('', ?, ?, ?, ?, 'MT', ?, ?)", [name, line.id, grade, line.output, rate, hsn]);
+    const { id } = row('SELECT last_insert_rowid() AS id');
+    run('UPDATE products SET code = ? WHERE id = ?', [`PROD-${id}`, id]);
+    return { productId: id };
+  });
+}
+
 /** Adds an item to the list every invoice chooses from. Without a rate, it is typed on each invoice. */
 export function saveChargeItem(payload) {
   return transaction(() => {
@@ -26,8 +65,7 @@ export function saveChargeItem(payload) {
     if (same) throw new Error(`${same.name} is already in the item list.`);
     if (!ITEM_UNITS.includes(payload.unit)) throw new Error('Select the unit of the item.');
     const rate = checkNumber(payload.rate, 'The rate', MAX.rate);
-    const hsn = fieldText(payload.hsn, 'Item: the HSN code');
-    if (hsn && !/^(\d{4}|\d{6}|\d{8})$/.test(hsn)) throw new Error('The HSN / SAC code must have 4, 6 or 8 digits, or be left empty.');
+    const hsn = checkHsn(payload.hsn, 'Item');
     run("INSERT INTO products (code, name, line, grade, tank_category, unit, rate, hsn) VALUES ('', ?, '', ?, ?, ?, ?, ?)", [name, name, CHARGE, payload.unit, round2(rate), hsn]);
     const { id } = row('SELECT last_insert_rowid() AS id');
     run('UPDATE products SET code = ? WHERE id = ?', [`ITEM-${id}`, id]);

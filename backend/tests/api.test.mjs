@@ -105,7 +105,7 @@ test('every address needs a login, and each role reaches only its own pages', as
     '/overview': ['Operator', 'Accountant'], '/batches/form': ['Operator'], '/batches/1': ['Operator', 'QC', 'Accountant'],
     '/receipts/form': ['Operator', 'Gatekeeper', 'Accountant'], '/purchase-orders': ['Operator', 'Accountant'], '/boms': ['Operator', 'Accountant'],
     '/sales': ['Accountant'], '/invoices/1': ['Accountant'], '/qc': ['QC'], '/qc/counts': EVERY_ROLE,
-    '/widgets': [], '/dashboards': [], '/inventory': [], '/daily-report': []
+    '/widgets': [], '/dashboards': [], '/inventory': [], '/daily-report': [], '/plant-setup': []
   }; // and every page for the Manager and the Owner
   for (const [address, allowed] of Object.entries(pages)) {
     assert.equal((await call(null, 'GET', address)).status, 401, address);
@@ -120,7 +120,8 @@ test('every address needs a login, and each role reaches only its own pages', as
     '/credit-notes': plant, '/subscriptions': plant, '/receipts/1/costs': plant, '/receipts/1/reopen': [...plant, 'Accountant'], '/batches/1/reopen': [...plant, 'Accountant'], '/receipts': ['QC'],
     '/boms': ['QC', 'Gatekeeper'], '/boms/plan': ['QC', 'Gatekeeper'], '/purchase-orders': ['QC', 'Gatekeeper'], '/purchase-orders/1/cancel': ['QC', 'Gatekeeper'],
     '/batches': ['QC', 'Gatekeeper', 'Accountant'], '/qc/1/decision': ['Operator', 'Gatekeeper', 'Accountant'],
-    '/dashboards': [...plant, 'Accountant'], '/dashboards/default': [...plant, 'Accountant'], '/demo/reset': [...plant, 'Accountant']
+    '/dashboards': [...plant, 'Accountant'], '/dashboards/default': [...plant, 'Accountant'], '/demo/reset': [...plant, 'Accountant'],
+    '/tanks': [...plant, 'Accountant'], '/products': [...plant, 'Accountant'], '/materials': [...plant, 'Accountant'], '/suppliers': [...plant, 'Accountant']
   };
   for (const [address, roles] of Object.entries(closed)) {
     for (const role of roles) assert.equal((await as(role)('POST', address, {})).status, 403, `${role} ${address}`);

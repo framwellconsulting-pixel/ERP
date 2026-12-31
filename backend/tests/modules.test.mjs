@@ -122,8 +122,8 @@ test('a direct invoice applies GST, dispatches finished stock and is paid', asyn
   assert.equal(inv.totals.total, 731600);
   assert.equal(DB.getDashboardData('today').tanks.find((t) => t.id === 6).current_mt, pmbBefore - 10);
 
-  // Maharashtra customer -> CGST + SGST
-  const intra = DB.computeTotals([{ qty: 1, rate: 100000 }], 'Maharashtra');
+  // Uttar Pradesh customer -> CGST + SGST
+  const intra = DB.computeTotals([{ qty: 1, rate: 100000 }], 'Uttar Pradesh');
   assert.equal(intra.cgst, 9000);
   assert.equal(intra.sgst, 9000);
 
@@ -222,7 +222,7 @@ test('a sales return restocks, creates a GST credit note, and the credit can be 
   assert.throws(() => DB.createSalesReturn({ invoiceId: inv.invoiceId, items: [{ productId: 1, qty: 11 }] }), /can still be returned/);
   const sr = DB.createSalesReturn({ invoiceId: inv.invoiceId, reason: 'Off-spec', restock: true, items: [{ productId: 1, qty: 2 }] });
   assert.equal(emulsion(), before + 2);
-  // 2 MT x 40,000 + 18% GST (Maharashtra customer)
+  // 2 MT x 40,000 + 18% GST (Uttar Pradesh customer)
   assert.equal(sr.creditTotal, 94400);
   assert.equal(DB.getInvoice(inv.invoiceId).returnable[0].returnable, 8);
 

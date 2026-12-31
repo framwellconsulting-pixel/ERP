@@ -42,7 +42,7 @@ before(async () => {
 });
 after(() => { server.close(); server.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-const block = { name: 'A Ltd', address: '', city: 'Pune', state: 'Maharashtra', gstin: '' };
+const block = { name: 'A Ltd', address: '', city: 'Pune', state: 'Uttar Pradesh', gstin: '' };
 const challan = { customerId: 1, dcDate: today, dispatch: true, vehicleNo: 'V', driver: '', notes: '', billTo: block, shipTo: block, items: [{ productId: 1, qty: 0.5, rate: 38500 }] };
 const tank = () => rows("SELECT SUM(current_mt) AS mt FROM tanks WHERE category = (SELECT tank_category FROM products WHERE id = 1)")[0].mt;
 

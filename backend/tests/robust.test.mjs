@@ -7,7 +7,7 @@ import { rows } from '../storage/db.js';
 import { initializedEnv, plantDate } from './helpers/env.mjs';
 
 const today = plantDate();
-const block = { name: 'A Ltd', address: '', city: 'Pune', state: 'Maharashtra', gstin: '' };
+const block = { name: 'A Ltd', address: '', city: 'Pune', state: 'Uttar Pradesh', gstin: '' };
 const line = { productId: 1, qty: 0.5, rate: 38500 };
 const invoice = { customerId: 1, invoiceDate: today, dueDate: today, issue: false, vehicleNo: 'V', notes: '', billTo: block, shipTo: block, items: [line] };
 const challan = { customerId: 1, dcDate: today, dispatch: false, vehicleNo: 'V', driver: '', notes: '', billTo: block, shipTo: block, items: [line] };
@@ -54,7 +54,9 @@ before(async () => {
     '/credit-notes': { customerId: 1, invoiceId: issued, amount: 1, reason: 'r', date: today }, [`/credit-notes/${cnId}/apply`]: { invoiceId: issued, amount: 1, date: today },
     [`/credit-notes/${cnId}/refund`]: { amount: 1 }, '/subscriptions': subscription, [`/subscriptions/${subscriptionId}/status`]: { status: 'Paused' },
     '/receipts': receipt, '/batches': batch, '/boms': bom, '/boms/plan': { lines: [{ bomId: 1, qty: 5 }] }, '/purchase-orders': order,
-    '/dashboards': { name: 'Robust', widgets: [{ type: 'kpi-overdue', size: 1, h: 0 }] }, '/dashboards/default': { id: null }
+    '/dashboards': { name: 'Robust', widgets: [{ type: 'kpi-overdue', size: 1, h: 0 }] }, '/dashboards/default': { id: null },
+    '/tanks': { name: 'Robust', category: 'bitumen', capacity: 10, reorderPct: 20 }, '/products': { line: 'Line 1', name: 'Robust', grade: 'R', rate: 1, hsn: '' },
+    '/materials': { name: 'Robust', tank: 'chemical' }, '/suppliers': { name: 'Robust', code: 'R' }
   };
 });
 after(() => { server.close(); server.closeAllConnections(); });

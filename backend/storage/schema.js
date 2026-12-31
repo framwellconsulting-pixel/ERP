@@ -17,6 +17,11 @@ export function createSchema() {
       reorder_pct REAL NOT NULL DEFAULT 25,
       unit TEXT NOT NULL DEFAULT 'MT'
     );
+    CREATE TABLE IF NOT EXISTS materials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      tank TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS suppliers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,

@@ -5,7 +5,7 @@ import { GST_STATE_CODES } from '../../shared/plant.js';
 import { initializedEnv, openEnv, plantDate, snapshotOf } from './helpers/env.mjs';
 
 const today = plantDate();
-const PUNE = { name: 'Head office', address: '1 Main Road', city: 'Pune', state: 'Maharashtra', gstin: '27AABCD1234E1Z5' };
+const PUNE = { name: 'Head office', address: '1 Main Road', city: 'Pune', state: 'Uttar Pradesh', gstin: '09AABCD1234E1Z5' };
 const SURAT = { name: 'Surat site', address: 'NH-48', city: 'Surat', state: 'Gujarat', gstin: '24AABCD1234E1Z5' };
 const items = [{ productId: 1, qty: 1, rate: 10000 }];
 const challan = (DB, over = {}) => DB.saveChallan({ customerId: 1, dcDate: today, vehicleNo: 'MH-12', dispatch: true, items, ...over });
@@ -75,7 +75,7 @@ test('every state and union territory can be billed, listed in alphabetical orde
   for (const [state, code] of states) {
     const inv = DB.getInvoice(invoice(DB, { billTo: { name: 'Site', state, gstin: `${code}AABCD1234E1Z5` } }).invoiceId);
     assert.equal(inv.bill_to.state, state);
-    assert.deepEqual(taxOf(inv), state === 'Maharashtra' ? INTRA : INTER, state);
+    assert.deepEqual(taxOf(inv), state === 'Uttar Pradesh' ? INTRA : INTER, state);
   }
 });
 
@@ -139,8 +139,8 @@ test('addresses can be changed on a challan until it is invoiced', async () => {
 test('the server checks both blocks itself', async () => {
   const { DB } = await initializedEnv();
   const bad = [
-    [{ name: ' ' }, /name/], [{ state: '' }, /state/], [{ state: 'maharashtra' }, /state/], [{ state: 'toString' }, /state/], [{ gstin: '27ABC' }, /15 characters/],
-    [{ gstin: SURAT.gstin }, /does not belong to Maharashtra/], [{ address: 'x'.repeat(301) }, /at most 300/]
+    [{ name: ' ' }, /name/], [{ state: '' }, /state/], [{ state: 'uttar pradesh' }, /state/], [{ state: 'toString' }, /state/], [{ gstin: '09ABC' }, /15 characters/],
+    [{ gstin: SURAT.gstin }, /does not belong to Uttar Pradesh/], [{ address: 'x'.repeat(301) }, /at most 300/]
   ];
   const { invoiceId } = invoice(DB);
   const { dcId } = challan(DB, { dispatch: false });
@@ -181,7 +181,7 @@ test('a customer can be edited; saved documents, and who owes the money, stay as
 test('a credit note has the same kind of GST as its invoice, also after the customer moved', async () => {
   const { DB } = await initializedEnv();
   const credit = (cnNo) => taxOf(DB.getSalesContext().creditNotes.find((n) => n.cn_no === cnNo));
-  const home = invoice(DB, { issue: true }).invoiceId; // customer 1 is in Maharashtra
+  const home = invoice(DB, { issue: true }).invoiceId; // customer 1 is in Uttar Pradesh
   const away = invoice(DB, { issue: true, billTo: SURAT }).invoiceId;
   edit(DB, 1, { ...SURAT, name: 'Deccan Gujarat' });
   for (const [invoiceId, tax] of [[home, INTRA], [away, INTER]]) {

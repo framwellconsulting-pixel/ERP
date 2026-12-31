@@ -23,16 +23,24 @@ export function nowStamp() {
 }
 
 // Numbers run on from the last one used with the same prefix. They are given out only while saving, so
-// two open forms can never hold the same number. `base` is where the demo history starts counting.
-export function nextDocNo(table, col, prefix, base, pad = 6) {
-  const last = row(`SELECT MAX(${col}) AS no FROM ${table} WHERE ${col} GLOB ?`, [`${prefix}[0-9]*`]).no;
+// two open forms can never hold the same number. `base` is where the demo history starts counting; a real plant starts
+// after `start`, the last number it used before the ERP.
+export function nextDocNo(table, col, prefix, base, pad = 6, start = 0) {
+  const last = row(`SELECT MAX(CAST(SUBSTR(${col}, ?) AS INTEGER)) AS no FROM ${table} WHERE ${col} GLOB ?`, [prefix.length + 1, `${prefix}[0-9]*`]).no;
   const isEmpty = !row(`SELECT 1 AS x FROM ${table} LIMIT 1`);
-  const n = last ? Number(last.slice(prefix.length)) + 1 : (isEmpty ? base : 0) + 1;
+  const n = (last ?? (!isEmpty ? 0 : clockMs === null ? start : base)) + 1;
   return prefix + String(n).padStart(pad, '0');
 }
 
 // SO-2026-, SO-2027-, …: each series starts again on 1 January.
 export const yearly = (series) => `${series}-${dateOffset(0).slice(0, 4)}-`;
+
+// PSBPL/26-27/: a series that starts again on 1 April, the way the plant numbers its invoices.
+export function financialYearly(series) {
+  const [year, month] = dateOffset(0).split('-').map(Number);
+  const start = month >= 4 ? year : year - 1;
+  return `${series}/${start % 100}-${String((start + 1) % 100).padStart(2, '0')}/`;
+}
 
 // A real day, at most 5 years back and 10 years ahead: anything else is a slip in the year.
 export function checkDate(value, label) {

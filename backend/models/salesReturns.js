@@ -52,11 +52,17 @@ export function createSalesReturn(payload, { seeded = false } = {}) {
         byCat[cat] = (byCat[cat] || 0) + it.qty;
       });
       Object.entries(byCat).forEach(([cat, qty]) => {
-        const tank = row('SELECT * FROM tanks WHERE category = ? ORDER BY (capacity_mt - current_mt) DESC LIMIT 1', [cat]);
-        if (!tank || tankSpace(tank).free + 1e-9 < qty) {
-          throw new Error(`Not enough free space in the ${tank ? tank.name : 'storage tank'} to take the return back.`);
+        // Into the tank with the most free space first; the rest into the next one.
+        const tanks = rows('SELECT * FROM tanks WHERE category = ? ORDER BY id', [cat]).map((t) => ({ ...t, free: Math.max(0, tankSpace(t).free) })).sort((a, b) => b.free - a.free);
+        if (!tanks.length || tanks.reduce((s, t) => s + t.free, 0) + 1e-9 < qty) {
+          throw new Error(`Not enough free space in the ${tanks.length ? tanks.map((t) => t.name).join(' and ') : 'storage tank'} to take the return back.`);
         }
-        run('UPDATE tanks SET current_mt = current_mt + ? WHERE id = ?', [qty, tank.id]);
+        let left = qty;
+        tanks.forEach((tank, i) => {
+          const put = i === tanks.length - 1 ? left : Math.min(left, tank.free);
+          if (put > 0) run('UPDATE tanks SET current_mt = current_mt + ? WHERE id = ?', [put, tank.id]);
+          left -= put;
+        });
       });
     }
 

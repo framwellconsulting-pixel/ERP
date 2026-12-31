@@ -20,3 +20,6 @@ data/
 .env
 .env.*
 .dev.vars*
+
+# Real names and figures of the plant
+private/

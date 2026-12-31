@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { ROLE_NAMES } from '../../shared/plant.js';
+import { ROLE_NAMES, setMaterials } from '../../shared/plant.js';
 import { get, post, whenSignedOut } from './api.js';
 import { setSender, tellBack, useConnection, whenBack } from './connection.js';
 import { clockTime } from './format.js';
@@ -16,7 +16,8 @@ const MENU = [
   ['purchases', '⬇', 'Purchases'],
   ['qc', '✓', 'QC Dashboard'],
   ['sales', '₹', 'Sales'],
-  ['report', '▤', 'Daily Report']
+  ['report', '▤', 'Daily Report'],
+  ['setup', '⛭', 'Plant Setup']
 ];
 
 export default function App() {
@@ -24,7 +25,8 @@ export default function App() {
   const [fault, setFault] = useState(null);
   const [ended, setEnded] = useState(false); // the sign-in ran out: the page stays, with the sign-in over it
   const signOut = useCallback(() => setMe((m) => m && { ...m, user: null }), []);
-  const signIn = (user) => {
+  const signIn = async (user) => {
+    setMaterials((await get('/me')).materials);
     setSender(user.email);
     setMe((m) => ({ ...m, user })); // someone else gets a fresh page: Shell has their email as its key
     setEnded(false);
@@ -33,7 +35,7 @@ export default function App() {
 
   useEffect(() => {
     whenSignedOut(() => setEnded(true));
-    const load = () => get('/me').then((answer) => { setSender(answer.user?.email); setMe(answer); }, setFault);
+    const load = () => get('/me').then((answer) => { setSender(answer.user?.email); if (answer.materials) setMaterials(answer.materials); setMe(answer); }, setFault);
     load();
     return whenBack(() => { if (!loaded.current) load(); });
   }, []);

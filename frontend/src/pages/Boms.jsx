@@ -105,7 +105,7 @@ function Planner({ boms, suppliers }) {
   const setRow = (material, change) => setPlan((p) => ({ ...p, rows: p.rows.map((r) => (r.material === material ? { ...r, ...change } : r)) }));
   const setTypedFor = (material, change) => setTyped({ ...typed, [material]: { ...typed[material], ...change } });
   const rateOf = (r) => typed[r.material]?.rate ?? String(r.rate);
-  const supplierOf = (r) => typed[r.material]?.supplierId ?? r.supplierId;
+  const supplierOf = (r) => typed[r.material]?.supplierId ?? r.supplierId ?? suppliers[0]?.id;
   const costOf = (r) => num(r.qty) * num(rateOf(r));
   const picked = plan.rows.filter((r) => r.purchasable && r.picked && num(r.qty) > 0);
 

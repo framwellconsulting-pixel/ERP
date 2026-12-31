@@ -1,6 +1,6 @@
 // Production batches.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { QC_TAG, MATERIALS, MAX, checkNumber, fieldText, batchInputKg, materialInfo, lineInfo, readOutput, round2, qtyText, nowStamp, nextDocNo, yearly } from './common.js';
+import { BITUMEN, QC_TAG, MATERIALS, MAX, checkNumber, fieldText, batchInputKg, materialInfo, lineInfo, readOutput, round2, qtyText, nowStamp, nextDocNo, yearly } from './common.js';
 import { tankSpace, spaceError, oldestLot, fifoDraw } from './stock.js';
 import { insertQcRequest } from './qc.js';
 import { checkMayFinish } from './corrections.js';
@@ -18,14 +18,14 @@ export function getBatchContext(asked, draftId) {
   MATERIALS.forEach((m) => { fifoRates[m.name] = m.purchasable ? oldestLot(m.name) : { lot_no: '—', landed_rate: m.defaultRate }; });
   const bitumenTankLots = {};
   tanks.filter((tank) => tank.category === 'bitumen').forEach((tank) => {
-    bitumenTankLots[tank.id] = oldestLot('Bitumen', tank.id);
+    bitumenTankLots[tank.id] = oldestLot(BITUMEN, tank.id);
   });
 
   const draft = draftId
     ? row('SELECT * FROM production_batches WHERE id = ? AND status = ?', [Number(draftId), 'Draft'])
     : null;
   const draftMaterials = draft
-    ? rows("SELECT * FROM batch_materials WHERE batch_id = ? AND material != 'Bitumen'", [draft.id])
+    ? rows('SELECT * FROM batch_materials WHERE batch_id = ? AND material != ?', [draft.id, BITUMEN])
     : [];
 
   const grades = rows('SELECT grade FROM products WHERE line = ? GROUP BY grade ORDER BY MIN(id)', [line]).map((p) => p.grade);
@@ -50,7 +50,7 @@ function checkBatch(payload) {
     if (!name) throw new Error('One row has a quantity but no material. Choose the material or clear the quantity.');
     const info = MATERIALS.find((m) => m.name.toLowerCase() === name.toLowerCase());
     if (!info) throw new Error(`"${name}" is not in the material list.`);
-    if (info.name === 'Bitumen') throw new Error('Enter bitumen in the "Bitumen qty" field, not as an additive.');
+    if (info.name === BITUMEN) throw new Error('Enter bitumen in the "Bitumen qty" field, not as an additive.');
     if (item.unit && item.unit !== info.unit) throw new Error(`${info.name} is kept in ${info.unit}. Enter its quantity in ${info.unit}.`);
     const entry = byMaterial[info.name] || (byMaterial[info.name] = { material: info.name, unit: info.unit, qty: 0, lotNo: item.lotNo });
     entry.qty += qty;
@@ -163,7 +163,7 @@ export function saveBatch(sent) {
 
     if (!payload.isSubmit) {
       // A draft only records what the operator has entered so far; no stock moves.
-      addMaterial('Bitumen', payload.bitumenLotNo, payload.bitumenQty, 'MT', payload.bitumenRate, payload.bitumenCost);
+      addMaterial(BITUMEN, payload.bitumenLotNo, payload.bitumenQty, 'MT', payload.bitumenRate, payload.bitumenCost);
       checked.items.forEach((item) => addMaterial(item.material, item.lotNo || '', item.qty, item.unit || '', item.rate || 0, item.cost || 0));
       return { batchId, batchNo: batchNoOf(batchId), qcRequestId: null, qcNo: null };
     }
@@ -179,7 +179,7 @@ export function saveBatch(sent) {
       throw spaceError(outSpace, payload.finishedQty, 'The selected output tank does not have enough free capacity. It');
     }
 
-    const bitumen = fifoDraw('Bitumen', payload.bitumenQty, { tankId: payload.bitumenTankId, preferredLot: payload.bitumenLotNo });
+    const bitumen = fifoDraw(BITUMEN, payload.bitumenQty, { tankId: payload.bitumenTankId, preferredLot: payload.bitumenLotNo });
     if (bitumen.short > 1e-6) {
       throw new Error(`${source.name} has only ${bitumen.available.toFixed(2)} MT of QC-accepted bitumen; ${Number(payload.bitumenQty).toFixed(2)} MT is needed.`);
     }
@@ -208,11 +208,11 @@ export function saveBatch(sent) {
       addMaterial(material, lot.lot_no, Math.round(take * 10000) / 10000, lot.unit, lot.landed_rate, cost, take);
       run('UPDATE raw_material_lots SET remaining_qty = remaining_qty - ? WHERE id = ?', [take, lot.id]);
       // These lots are in kg, or litres for diesel; their tanks hold thousands of that.
-      if (material !== 'Bitumen' && lot.tank_id) {
+      if (material !== BITUMEN && lot.tank_id) {
         run('UPDATE tanks SET current_mt = MAX(current_mt - ?, 0) WHERE id = ?', [lot.unit === 'MT' ? take : take / 1000, lot.tank_id]);
       }
     };
-    bitumen.draws.forEach((d) => consume(d, 'Bitumen'));
+    bitumen.draws.forEach((d) => consume(d, BITUMEN));
     run('UPDATE tanks SET current_mt = current_mt - ? WHERE id = ?', [bitumen.draws.reduce((s, d) => s + d.take, 0), payload.bitumenTankId]);
     additives.forEach(({ item, draws }) => draws.forEach((d) => consume(d, item.material)));
 

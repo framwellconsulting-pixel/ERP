@@ -1,4 +1,5 @@
 import { signIn, signOut, userOf } from '../middleware/session.js';
+import { materialNames } from '../models/materials.js';
 import { checkSignIn, cleanEmail, publicUser } from '../models/users.js';
 
 const MAX_FAILURES = 10;
@@ -13,7 +14,8 @@ function recentFailures(key) {
 }
 
 export function me(req, res) {
-  res.json({ user: userOf(req), demo: req.app.locals.demo });
+  const user = userOf(req);
+  res.json({ user, demo: req.app.locals.demo, ...(user && { materials: materialNames() }) });
 }
 
 export async function login(req, res) {

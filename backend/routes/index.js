@@ -6,6 +6,7 @@ import * as demo from '../controllers/demo.js';
 import { backupStatus } from '../storage/backups.js';
 import { row } from '../storage/db.js';
 import dashboards from './dashboards.js';
+import plantSetup from './plantSetup.js';
 import production from './production.js';
 import purchases from './purchases.js';
 import qc from './qc.js';
@@ -21,6 +22,6 @@ router.post('/demo/reset', manager, demo.reset);
 
 router.get('/backups', manager, (req, res) => res.json(backupStatus()));
 
-router.use(dashboards, production, purchases, qc, sales);
+router.use(dashboards, plantSetup, production, purchases, qc, sales);
 
 export default router;

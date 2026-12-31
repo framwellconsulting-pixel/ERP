@@ -65,11 +65,65 @@ const checks = {
     noErrors(p);
   },
 
+  async 'Plant setup: a tank and a product are added once, and the product is a new grade'() {
+    const p = await b.login('Owner');
+    await p.go('/setup');
+    await p.click('#add-tank');
+    for (const [sel, v] of [['#tank-name', 'Setup tank'], ['#tank-type', 'finished_polymer'], ['#tank-capacity', 40], ['#tank-low', 10]]) await p.fill(sel, v);
+    await shot(p, 'setup tank');
+    await p.mouse('#tank-form [type=submit]', 2);
+    await saved(p, 'Setup tank saved.');
+    await p.click('#add-product');
+    for (const [sel, v] of [['#product-line', 'Line 3'], ['#product-name', 'Setup product'], ['#product-grade', 'Polymer Bitumen'], ['#product-rate', 60000]]) await p.fill(sel, v);
+    await p.click('#product-form [type=submit]');
+    await p.until(`document.querySelector('#product-form .form-error')?.innerText.includes('already a product')`);
+    await p.fill('#product-grade', 'Setup grade');
+    await p.mouse('#product-form [type=submit]', 2);
+    await saved(p, 'Setup product saved.');
+    await p.click('[aria-label="Edit Setup tank"]');
+    await p.fill('#tank-capacity', 45);
+    await p.click('#tank-form [type=submit]');
+    await p.until(`document.querySelector('#setup-tanks').innerText.includes('45.0 MT')`);
+    await p.click('#add-supplier');
+    await p.fill('#supplier-name', 'Setup supplier');
+    await p.mouse('#supplier-form [type=submit]', 2);
+    await saved(p, 'Setup supplier saved.');
+    await p.click('#add-material');
+    await p.fill('#material-name', 'Setup material');
+    await p.mouse('#material-form [type=submit]', 2);
+    await saved(p, 'Setup material saved.');
+    const { tanks, products } = await boss.api('/plant-setup');
+    assert.deepEqual([tanks.filter((t) => t.name === 'Setup tank').length, products.filter((x) => x.grade === 'Setup grade').length], [1, 1]);
+    await p.go('/production?line=Line+3');
+    assert.ok(await p.ev(`document.querySelector('#b-grade').innerText.includes('Setup grade')`));
+    assert.ok(await p.ev(`document.querySelector('.inp-mat').innerText.includes('Setup material')`), 'offered without loading the page again');
+    const operator = await b.login('Operator');
+    await operator.go('/purchases/receipts');
+    assert.ok(await operator.ev(`document.querySelector('#g-mat').innerText.includes('Setup material') && document.querySelector('#g-sup').innerText.includes('Setup supplier')`));
+    noErrors(p);
+  },
+
+  async 'A line that is not set up: the manager is led to Plant Setup, the operator to the manager'() {
+    for (const role of ['Manager', 'Operator']) {
+      const p = await b.login(role);
+      await p.ev(`{ const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (!String(a[0]).includes('/api/batches/form')) return r;
+        return Response.json({ ...(await r.json()), grades: [], tanks: [] }); }; }`);
+      await p.go('/production?line=Line+1');
+      await p.until(`document.querySelector('#line-not-set-up')`);
+      if (role === 'Operator') assert.match(await p.text(MAIN), /Ask the Manager or the Owner/);
+      else {
+        await p.click('#open-setup');
+        await p.until(`document.querySelector('#setup-tanks')`);
+      }
+      noErrors(p);
+    }
+  },
+
   async 'Every page opens, on a computer and on a phone'() {
     const p = await b.login('Manager');
-    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales', 'report']);
+    assert.deepEqual(await menu(p), ['overview', 'production', 'purchases', 'qc', 'sales', 'report', 'setup']);
     const pages = [
-      '/overview', '/production?line=Line+1', '/production?line=Line+2', '/production?line=Line+3', '/purchases/receipts', '/purchases/bom', '/purchases/bom/new', '/purchases/orders', '/qc/purchase', '/qc/production?filter=all', '/inventory', '/report',
+      '/overview', '/production?line=Line+1', '/production?line=Line+2', '/production?line=Line+3', '/purchases/receipts', '/purchases/bom', '/purchases/bom/new', '/purchases/orders', '/qc/purchase', '/qc/production?filter=all', '/inventory', '/report', '/setup',
       ...['customers', 'challans', 'trucks', 'invoices', 'returns', 'payments', 'credits', 'challans/new', 'invoices/new'].map((x) => `/sales/${x}`)
     ];
     for (const [width, height] of [[1360, 900], [390, 844]]) {
@@ -814,11 +868,11 @@ const checks = {
     await p.fill('#bill-city', 'Khed');
     await p.fill('#bill-state', 'Gujarat');
     assert.ok(/IGST 18%/.test(await tax()));
-    await p.fill('#bill-gstin', '27AABCD1234E1Z9');
+    await p.fill('#bill-gstin', '09AABCD1234E1Z9');
     await p.fill('.dl-qty', 0.25);
     await p.press('Save as draft', '#doc-form');
     await p.until(`/does not belong to Gujarat/.test(document.querySelector('#d-error')?.innerText)`);
-    await p.fill('#bill-state', 'Maharashtra');
+    await p.fill('#bill-state', 'Uttar Pradesh');
     await shot(p, 'challan form addresses');
     await p.size(390, 844);
     await fits('the form on a phone');
@@ -1251,7 +1305,7 @@ const checks = {
     };
     Object.entries(files).forEach(([name, bytes]) => fs.writeFileSync(path.join(dir, name), bytes));
     const decide = async (name, challanNo, { keep } = {}) => {
-      await boss.api('/receipts', latex(challanNo));
+      await boss.api('/receipts', { ...latex(challanNo), material: 'Polymer' }); // not latex: the QC check measures that tank
       const [{ id }] = await receiptsOf(challanNo);
       await lab.go('/qc/purchase');
       await lab.click(`[data-qc-open="${id}"]`);

@@ -30,7 +30,7 @@ export function openEnv(file, { demo = true } = {}) {
   rules.prepareDatabase({ demo });
   // Several databases are open at once in a test file: point the rules at this one before every call.
   const DB = Object.fromEntries(Object.entries(rules).map(([name, value]) => [
-    name, typeof value === 'function' ? (...args) => { useDatabase(handle); return value(...args); } : value
+    name, typeof value === 'function' ? (...args) => { useDatabase(handle); if (name !== 'prepareDatabase') rules.loadMaterials(); return value(...args); } : value
   ]));
   return { DB, file, handle, use: () => useDatabase(handle) };
 }

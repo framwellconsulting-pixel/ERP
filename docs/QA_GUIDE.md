@@ -41,7 +41,7 @@ A full QA of everything is only needed when the storage changes (for example a m
 1. Stock goes up only when QC approves. A rejection adds nothing. A pending receipt or batch holds its tank space.
 2. Raw material leaves stock when a batch is submitted; a draft changes no stock.
 3. Every raw material tank level equals the sum of its lots (finished tanks have no lots). No lot or tank goes below zero, and nothing hides it by rounding up to 0.
-4. Goods leave finished stock once: on the dispatched challan, or on the invoice when there is no challan.
+4. A sale takes from the fullest finished tank of the line first, then from the next. Goods leave finished stock once: on the dispatched challan, or on the invoice when there is no challan.
 5. Finished output cannot be more than the material that went in.
    It is always containers × capacity, added up by the server; a total sent by the browser is ignored. A bad row is refused by its number, never dropped.
 6. The same material on two rows counts as one quantity. Units come from the material list (bitumen MT, water L, the rest kg).
@@ -59,7 +59,7 @@ A full QA of everything is only needed when the storage changes (for example a m
 
 9. A dispatched challan can always be invoiced, once.
 10. One product has one rate per document. Every rate and quantity is above 0.
-11. Bill to decides the GST: CGST and SGST inside Maharashtra, IGST for every other state. Ship to never changes the tax.
+11. Bill to decides the GST: CGST and SGST inside Uttar Pradesh, IGST for every other state. Ship to never changes the tax.
     Both can be changed until the document is final. Editing a customer does not change saved documents.
 
 **HCl, water, other billed items and trucks**
@@ -68,6 +68,12 @@ A full QA of everything is only needed when the storage changes (for example a m
 - An extra bill for a truck holds only such items, no goods, and is for the customer on its challan.
 - Every issued invoice is on exactly one line of the truck list, so its balances add up to the receivables. A truck is "Not billed" until the invoice for its goods is issued.
 - Credit notes used on an invoice are not money received.
+
+**Names and the plant's own data**
+
+- The material list comes from the database (`models/materials.js`), so use `MATERIALS` and `BITUMEN` when they are needed, never at the top of a file. The sample plant has its own list.
+- Real names, prices, customers and stock never go into the code, the tests or git: the repository is public. They are typed on the screens, or loaded from `private/`.
+- Invoices are numbered PSBPL/26-27/06, starting again on 1 April. The home state for GST is Uttar Pradesh (`COMPANY_STATE`).
 
 **Diesel**
 
@@ -120,7 +126,7 @@ A full QA of everything is only needed when the storage changes (for example a m
 | QC | QC | None | Approve and reject |
 | Gatekeeper | Goods receipt | None. The server fills in the rate | |
 | Accountant | Overview, Purchases, Sales | All | Correct the cost of a receipt whose lot is unused |
-| Manager, Owner | All | All | All of the above, edit entries that wait for QC, custom dashboards, daily report, reset the demo |
+| Manager, Owner | All | All | All of the above, edit entries that wait for QC, custom dashboards, daily report, Plant Setup, reset the demo |
 
 An unknown role gets nothing. The Inventory page is built but not in the menu for now.
 
@@ -150,8 +156,8 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 
 - The browser-only app keeps its data in one browser, has no real passwords, and its roles only hide pages. The server version fixes all three.
 - The server version has not been put online yet: hosting, HTTPS, a backup copy outside the server and an automatic restart are still to come.
-- A new server database is completely empty. Tanks, products and opening stock have to be entered before go-live.
-- There is no screen to add goods made on a line, grades or tanks. An item added on an invoice moves no stock, and cannot be edited or deleted yet. Goods, grades and tanks have to be put into the database.
+- A new server database is empty, with only VG10 bitumen, water and diesel as materials. Tanks, products and opening stock have to be entered before go-live.
+- Plant Setup (Manager, Owner) adds and edits tanks and products, and adds raw materials and suppliers; nothing there can be deleted, and materials and suppliers cannot be edited. An item added on an invoice moves no stock, and cannot be edited or deleted yet.
 - Line 3 (Polymer Bitumen) works with placeholder figures: its target, tank size, rate and recipe. The container sizes in the sample data are made up too. The owner has to give the real ones.
 - Challans have no print view. Only invoices and the daily report print.
 - Quotes and sales orders are gone from the screens. Their old tables and data stay in the database.

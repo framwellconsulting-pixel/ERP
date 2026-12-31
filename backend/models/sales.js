@@ -3,7 +3,7 @@ import { rows } from '../storage/db.js';
 import { dateOffset, nextDocNo, yearly, COMPANY_STATE, LINES, round2 } from './common.js';
 import { customerAddresses, withAddresses } from './addresses.js';
 import { getChallans } from './challans.js';
-import { invoiceDisplayStatus, invoiceMt, getPayments } from './invoices.js';
+import { invoiceDisplayStatus, invoiceMt, getPayments, nextInvoiceNo } from './invoices.js';
 import { getCreditNotes } from './creditNotes.js';
 import { getSalesReturns } from './salesReturns.js';
 import { getSubscriptions } from './subscriptions.js';
@@ -49,7 +49,7 @@ export function getSalesContext() {
     finishedStock,
     invoices,
     summary: salesSummary(),
-    nextInvoiceNo: nextDocNo('invoices', 'invoice_no', yearly('INV'), 117),
+    nextInvoiceNo: nextInvoiceNo(),
     nextDcNo: nextDocNo('delivery_challans', 'dc_no', yearly('DC'), 50),
     challans,
     trucks: getTrucks(challans, invoices),

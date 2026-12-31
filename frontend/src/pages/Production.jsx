@@ -1,7 +1,7 @@
 // New production batch, for each of the production lines.
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { LINES, MATERIALS, batchInputKg, lineInfo, materialInfo, readOutput } from '../../../shared/plant.js';
+import { BITUMEN, LINES, MATERIALS, batchInputKg, lineInfo, materialInfo, readOutput } from '../../../shared/plant.js';
 import { post, url, useAction, useApi } from '../api.js';
 import { containersText, exactQty, formatINR, formatMoney, formatMt, formatNum, num } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
@@ -25,7 +25,7 @@ const SETUP = {
   'Line 2': { ...BLEND, gradeLabel: 'PMB grade' },
   'Line 3': BLEND
 };
-const ADDITIVES = MATERIALS.filter((m) => m.name !== 'Bitumen');
+const additives = () => MATERIALS.filter((m) => m.name !== BITUMEN);
 const rateText = (rate) => (rate > 0 && rate < 1 ? formatMoney(rate) : formatINR(rate)); // water costs ₹ 0.25 per litre
 
 // The line, and the draft being edited, are kept while the user looks at other pages.
@@ -47,7 +47,7 @@ export default function Production() {
           </div>
           {data.grades.length && data.tanks.some((t) => t.category === lineInfo(line).output)
             ? data.draft?.reopened_by && !isManager(user) ? <LockedEntry draft={data.draft} isBatch onNew={() => blank(line)} /> : <Batch key={q.version} data={data} line={line} blank={blank} />
-            : <div className="card" id="line-not-set-up"><h3 className="card-title">{line} is not set up yet</h3><p className="page-subtitle">It needs a product and a storage tank before a batch can be entered. Ask the person who looks after this ERP to add them.</p></div>}
+            : <div className="card" id="line-not-set-up"><h3 className="card-title">{line} is not set up yet</h3><p className="page-subtitle">It needs a product and a storage tank before a batch can be entered. {isManager(user) ? 'Add them in Plant Setup.' : 'Ask the Manager or the Owner to add them in Plant Setup.'}</p>{isManager(user) && <button type="button" className="btn btn-primary btn-sm" id="open-setup" onClick={() => navigate('/setup')}>Open Plant Setup</button>}</div>}
         </>
       )}
     </Loaded>
@@ -57,7 +57,9 @@ export default function Production() {
 const NO_CONTAINER = { capacityKg: '', count: '' };
 
 function startForm({ draft, draftMaterials, draftContainers, tanks }, line) {
-  const { bitumenTemp, inputs } = SETUP[line];
+  const { bitumenTemp } = SETUP[line];
+  const known = SETUP[line].inputs.filter((name) => MATERIALS.some((m) => m.name === name));
+  const inputs = known.length > 1 ? known : [...known, '']; // a plant with its own materials starts with an empty row
   const text = (value) => String(value ?? '');
   const first = (category) => text(tanks.find((t) => t.category === category)?.id);
   const names = draftMaterials.length ? draftMaterials.map((m) => ({ material: m.material, qty: text(m.qty) })) : inputs.map((material) => ({ material, qty: '0' }));
@@ -92,7 +94,7 @@ function Batch({ data, line, blank }) {
     const lot = fifoRates[material];
     return lot ? { lotNo: lot.lot_no, rate: lot.landed_rate } : { lotNo: 'Auto', rate: 0 };
   };
-  const bitumenLot = bitumenTankLots[form.bitumenTankId] ? { lotNo: bitumenTankLots[form.bitumenTankId].lot_no, rate: bitumenTankLots[form.bitumenTankId].landed_rate } : lotOf('Bitumen');
+  const bitumenLot = bitumenTankLots[form.bitumenTankId] ? { lotNo: bitumenTankLots[form.bitumenTankId].lot_no, rate: bitumenTankLots[form.bitumenTankId].landed_rate } : lotOf(BITUMEN);
   const items = form.rows.map((r) => {
     const lot = lotOf(r.material);
     return { ...r, qty: num(r.qty), typed: r.qty, unit: r.material ? materialInfo(r.material).unit : '', ...lot, cost: num(r.qty) * lot.rate };
@@ -120,7 +122,7 @@ function Batch({ data, line, blank }) {
   const costPerMt = finishedQty > 0 ? totalCost / finishedQty : 0;
   const inputKg = batchInputKg(bitumenQty, items);
   const share = (kg) => (inputKg > 0 ? (kg / inputKg) * 100 : 0);
-  const polymerKg = items.filter((it) => it.material === 'Polymer').reduce((s, it) => s + it.qty, 0);
+  const polymerKg = items.filter((it) => materialInfo(it.material).tank === 'polymer').reduce((s, it) => s + it.qty, 0);
 
   const save = (isSubmit) => run(async () => {
     const problem = (!form.grade && 'Select a grade.') || (bitumenQty <= 0 && 'Enter the bitumen quantity.') || filled.error;
@@ -196,8 +198,8 @@ function Batch({ data, line, blank }) {
                         <select className="inp-mat" aria-label="Material" style={tall} value={it.material} onChange={(e) => setRow(it.id, { material: e.target.value })}>
                           <option value="">Choose material</option>
                           {/* Older drafts may hold a name that is not in the list: keep it visible so it can be corrected. */}
-                          {it.material && !ADDITIVES.some((m) => m.name === it.material) && <option>{it.material}</option>}
-                          {ADDITIVES.map((m) => <option key={m.name}>{m.name}</option>)}
+                          {it.material && !additives().some((m) => m.name === it.material) && <option>{it.material}</option>}
+                          {additives().map((m) => <option key={m.name}>{m.name}</option>)}
                         </select>
                       </td>
                       <td><input type="number" step="0.01" min="0" className="inp-qty" aria-label="Quantity" style={tall} value={it.typed} onChange={(e) => setRow(it.id, { qty: e.target.value })} /></td>
@@ -258,7 +260,7 @@ function Batch({ data, line, blank }) {
       <div className="side-stack">
         <div className="card">
           <h3 className="card-title">Live tank levels</h3>
-          {tanks.filter((t) => ['bitumen', setup.store, 'diesel', output].includes(t.category)).map((t) => <TankBar key={t.id} tank={t}>{percentOf(t)}%{isLow(t) && ' · LOW'}</TankBar>)}
+          {tanks.filter((t) => ['bitumen', 'bitumen_other', setup.store, 'diesel', output].includes(t.category)).map((t) => <TankBar key={t.id} tank={t}>{percentOf(t)}%{isLow(t) && ' · LOW'}</TankBar>)}
         </div>
 
         <div className="card">

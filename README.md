@@ -80,7 +80,7 @@ Cloudflare is connected to this repository. Each push to `frontend-backend` is t
 
 The settings are under **Settings > Build**: build command `bash deploy.sh --check`, deploy command `bash deploy.sh --tested`, preview builds off.
 
-The online version starts with an empty database and the six demo accounts above. **Their password is public, so do not enter real business data there.** `cloudflare/` holds only what differs from the normal server: the database, the uploaded files and the error log. QC reports go into the private R2 bucket `plant-erp-files`. Cloudflare keeps 30 days of history of the database, but the ERP has no command yet to go back to an earlier moment. That history does not cover the files.
+The online version starts with an empty database and the six demo accounts above. `backend/scripts/load-names.js` can add a list of names (tanks, products, materials, suppliers, customers) from a file in `private/`, which git ignores. **Their password is public, so do not enter real business data there.** `cloudflare/` holds only what differs from the normal server: the database, the uploaded files and the error log. QC reports go into the private R2 bucket `plant-erp-files`. Cloudflare keeps 30 days of history of the database, but the ERP has no command yet to go back to an earlier moment. That history does not cover the files.
 
 ## Test
 
@@ -124,6 +124,6 @@ A request goes through these layers in order: route → controller → model →
 ## Before real use
 
 - Choose the hosting, and set up HTTPS, an automatic restart, and a copy of the backups folder somewhere else.
-- Enter the tanks, products, suppliers, customers and opening stock. Tanks and products have no screen yet.
+- Enter the tanks, products, suppliers, customers and opening stock. Tanks, products, raw materials and suppliers are added on the **Plant Setup** page.
 - Replace the placeholder figures of Line 3 and the sample container sizes with the real ones.
 - Decide the open points in section 4 of the [QA guide](docs/QA_GUIDE.md).

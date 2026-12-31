@@ -1,7 +1,7 @@
 // Correcting an entry that still waits for QC: the Manager or the Owner takes it back, and it is a draft again.
 // reopened_by stays on the entry. On a draft it means that the entry is being corrected now.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { MANAGERS, QC_TAG } from './common.js';
+import { BITUMEN, MANAGERS, QC_TAG } from './common.js';
 import { spaceError, tankSpace } from './stock.js';
 
 /** Refuses anyone but the Manager and the Owner on a draft that was taken back from QC. */
@@ -69,7 +69,7 @@ export function reopenBatch(id, by) {
 // Every lot and its tank get back the same amount, so they still agree.
 function returnMaterial(batch, used) {
   const unclear = () => new Error(`${batch.batch_no} cannot be edited: its record does not say exactly which lots its raw material came from. Let QC decide on it.`);
-  const bitumen = used.filter((m) => m.material === 'Bitumen');
+  const bitumen = used.filter((m) => m.material === BITUMEN);
   const total = bitumen.reduce((s, m) => s + (m.drawn_qty ?? m.qty), 0);
   if (Math.abs(total - batch.bitumen_qty_mt) > 1e-4 * (bitumen.length + 1)) throw unclear();
 
@@ -84,7 +84,7 @@ function returnMaterial(batch, used) {
     if (Math.abs(gone - back) < (exact ? 1e-9 : 1e-4)) back = gone;
     if (back > gone) throw unclear();
     run('UPDATE raw_material_lots SET remaining_qty = remaining_qty + ? WHERE id = ?', [back, lot.id]);
-    const tankId = m.material === 'Bitumen' ? batch.bitumen_tank_id : lot.tank_id;
+    const tankId = m.material === BITUMEN ? batch.bitumen_tank_id : lot.tank_id;
     if (tankId) tanks[tankId] = (tanks[tankId] || 0) + (lot.unit === 'MT' ? back : back / 1000);
   });
   Object.entries(tanks).forEach(([tankId, mt]) => {

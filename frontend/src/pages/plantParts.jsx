@@ -19,7 +19,7 @@ export function daysOfCover({ tanks, metrics }) {
 /** A draft started today is a batch the line is running now. */
 export const runningDraft = (drafts, line) => drafts.find((b) => b.line === line && b.created_at.slice(0, 10) === today());
 
-export const isLow = (tank) => percentOf(tank) <= tank.reorder_pct;
+export const isLow = (tank) => tank.reorder_pct > 0 && percentOf(tank) <= tank.reorder_pct; // 0%: no alert wanted
 export const lowText = (tank) => `${tank.name} at ${percentOf(tank)}%, ${tankText(tank, tank.current_mt)} left (reorder at ${tank.reorder_pct}%)`;
 
 /** note: a line under the bar. */

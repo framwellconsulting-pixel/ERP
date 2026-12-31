@@ -297,7 +297,7 @@ test('customers: due on receipt is kept, duplicates and wrong-state GSTINs are r
   assert.equal(DB.getSalesContext().customers.find((c) => c.id === customerId).terms_days, 0);
   assert.throws(() => DB.saveCustomer({ name: 'Other name', state: 'Gujarat', gstin: '24aabcc1111c1z1' }), /already in the customer list/);
   assert.throws(() => DB.saveCustomer({ name: 'cash BUYER', state: 'Gujarat' }), /already in the customer list/);
-  assert.throws(() => DB.saveCustomer({ name: 'Mixed up', state: 'Maharashtra', gstin: '24AABCC2222C1Z1' }), /does not belong/);
+  assert.throws(() => DB.saveCustomer({ name: 'Mixed up', state: 'Uttar Pradesh', gstin: '24AABCC2222C1Z1' }), /does not belong/);
 });
 
 // ---------------------------------------------------------------- Money
@@ -307,7 +307,7 @@ test('money adds up to the paisa', async () => {
   // Half a paisa rounds up even when the computer stores it slightly low.
   const t = DB.computeTotals([{ qty: 1, rate: 57766.5 }], 'Gujarat');
   assert.equal(t.igst, 10397.97);
-  assert.equal(DB.computeTotals([{ qty: 1, rate: 100.05 }], 'Maharashtra').cgst, 9);
+  assert.equal(DB.computeTotals([{ qty: 1, rate: 100.05 }], 'Uttar Pradesh').cgst, 9);
   assert.equal(DB.computeTotals([{ qty: 0.5, rate: 0.33 }, { qty: 0.5, rate: 0.33 }], 'Goa').subtotal, 0.34, 'total = sum of printed lines');
 
   const inv = invoice(DB);

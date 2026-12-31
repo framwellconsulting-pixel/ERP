@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { post, useAction, useApi } from '../api.js';
-import { isInLitres, lineInfo, lineName, loadText } from '../../../shared/plant.js';
+import { BITUMEN, isInLitres, lineInfo, lineName, loadText } from '../../../shared/plant.js';
 import { containersText, formatDate, formatINR, formatMt, formatNum, formatQty, mtDecimals, today } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
 import { seesCosts, useSession } from '../session.js';
@@ -248,7 +248,7 @@ function Decision({ r, onClose }) {
 function hintFor(r, isPurchase) {
   if (isPurchase) {
     if (isInLitres(r.material)) return 'e.g. Density 0.832 at 15 °C, clear, no water found';
-    return r.material === 'Bitumen' ? 'e.g. Penetration 62 dmm, softening point 49 °C: within VG-30 spec'
+    return r.material === BITUMEN ? 'e.g. Penetration 62 dmm, softening point 49 °C: within VG-30 spec'
       : `e.g. Appearance, pH and assay checked against the supplier COA: ${r.material} within spec`;
   }
   if (lineInfo(r.line)?.soap) return 'e.g. Residue 62%, viscosity 28 s, sieve 0.03%: within IS 8887 limits';

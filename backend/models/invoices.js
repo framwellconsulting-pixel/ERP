@@ -1,10 +1,13 @@
 // Invoices and the payments against them.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { dateOffset, nowStamp, nextDocNo, yearly, addDays, checkDate, checkPastDate, fieldText, PAYMENT_MODES, round2, lineAmount, computeTotals } from './common.js';
+import { dateOffset, nowStamp, nextDocNo, financialYearly, addDays, checkDate, checkPastDate, fieldText, PAYMENT_MODES, round2, lineAmount, computeTotals } from './common.js';
 import { customerAddresses, sentAddresses, withAddresses } from './addresses.js';
 import { CHARGE } from './products.js';
 import { documentText, productsOf, cleanDocItems, checkOneRate, goodsOf, applyStockDeduction } from './salesItems.js';
 import { returnableQty } from './salesReturns.js';
+
+// The plant wrote its invoices 1 to 5 of 2026-27 outside the ERP.
+export const nextInvoiceNo = () => nextDocNo('invoices', 'invoice_no', financialYearly('PSBPL'), 117, 2, 5);
 
 export function invoiceDisplayStatus(inv, today = dateOffset(0)) {
   if ((inv.status === 'Unpaid' || inv.status === 'Partially paid') && inv.due_date < today) return 'Overdue';
@@ -57,7 +60,7 @@ export function insertInvoiceRow(payload, { deductStock, source }) {
 
   const addresses = payload.billTo || payload.shipTo ? sentAddresses(payload) : source ? withAddresses(source) : customerAddresses(customer);
   const totals = computeTotals(items, addresses.bill_to.state);
-  const invoiceNo = nextDocNo('invoices', 'invoice_no', yearly('INV'), 117);
+  const invoiceNo = nextInvoiceNo();
   run(
     `INSERT INTO invoices (invoice_no, customer_id, so_id, invoice_date, due_date, status, subtotal, cgst, sgst, igst,
       total, amount_paid, vehicle_no, notes, bill_to, ship_to, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

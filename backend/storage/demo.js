@@ -1,7 +1,7 @@
 // Demo data: master records plus a simulated plant history that ends now.
 import { rows, row, run, exec, setSeeding } from './db.js';
 import { createSchema } from './schema.js';
-import { QC_TAG, batchInputKg, lineInfo, materialInfo, round2, clockMs, setClock, now, dateOffset } from '../models/common.js';
+import { setMaterials, builtInMaterials, QC_TAG, batchInputKg, lineInfo, materialInfo, round2, clockMs, setClock, now, dateOffset } from '../models/common.js';
 import { availableStock, receivingTank, onOrderQty, oldestLot } from '../models/stock.js';
 import { nextGrnNo, saveReceipt } from '../models/receipts.js';
 import { refreshPoStatus, createPurchaseOrders } from '../models/purchaseOrders.js';
@@ -80,15 +80,15 @@ function seedMasters() {
       (6, 'PMB-120', 'Polymer Modified Bitumen PMB 120', 'Line 2', 'PMB 120', 'finished_pmb', 'MT', 60500, '27150090');
 
     INSERT INTO customers (id, name, gstin, state, city, terms_days, phone, address) VALUES
-      (1, 'Deccan Highways Infra Pvt. Ltd.', '27AABCD1234E1Z5', 'Maharashtra', 'Pune', 30, '+91 20 4000 1100', '4th Floor, Trade Centre, Senapati Bapat Road'),
+      (1, 'Deccan Highways Infra Pvt. Ltd.', '09AABCD1234E1Z5', 'Uttar Pradesh', 'Agra', 30, '+91 20 4000 1100', '4th Floor, Trade Centre, Senapati Bapat Road'),
       (2, 'Sabarmati Roadways Construction', '24AAFCS5678K1Z2', 'Gujarat', 'Ahmedabad', 30, '+91 79 4000 2200', 'Plot 18, GIDC Industrial Estate, Vatva'),
-      (3, 'Konkan Expressway Builders LLP', '27AAKFK9012L1Z8', 'Maharashtra', 'Ratnagiri', 45, '+91 2352 400 330', 'Survey No. 112, Nivli Phata, NH-66'),
+      (3, 'Konkan Expressway Builders LLP', '09AAKFK9012L1Z8', 'Uttar Pradesh', 'Kanpur', 45, '+91 2352 400 330', 'Survey No. 112, Nivli Phata, NH-66'),
       (4, 'Narmada Infra Projects Ltd.', '23AACCN3456M1Z1', 'Madhya Pradesh', 'Indore', 30, '+91 731 400 4400', 'Scheme 54, Vijay Nagar'),
-      (5, 'Western Ghats Paving Co.', '27AAGFW7890N1Z4', 'Maharashtra', 'Kolhapur', 15, '+91 231 400 5500', 'Gat No. 45, Shiroli MIDC'),
-      (6, 'Vidarbha Road Projects Pvt. Ltd.', '27AADCV2468P1Z6', 'Maharashtra', 'Nagpur', 30, '+91 712 400 6600', 'Plot 7, Wardha Road, Khapri'),
+      (5, 'Western Ghats Paving Co.', '09AAGFW7890N1Z4', 'Uttar Pradesh', 'Jhansi', 15, '+91 231 400 5500', 'Gat No. 45, Shiroli MIDC'),
+      (6, 'Vidarbha Road Projects Pvt. Ltd.', '09AADCV2468P1Z6', 'Uttar Pradesh', 'Varanasi', 30, '+91 712 400 6600', 'Plot 7, Wardha Road, Khapri'),
       (7, 'Goa Infra & Paving Works', '30AAHFG1357Q1Z9', 'Goa', 'Margao', 30, '+91 832 400 7700', 'Shop 3, Fatorda Commercial Complex'),
       (8, 'Malwa Highway Constructions', '23AAECM8642R1Z3', 'Madhya Pradesh', 'Bhopal', 45, '+91 755 400 8800', '12 Zone-II, Maharana Pratap Nagar');
-    UPDATE customers SET ship_to = '{"name":"Konkan Expressway site store","address":"NH-66 camp, Hatkhamba","city":"Ratnagiri","state":"Maharashtra","gstin":""}' WHERE id = 3;
+    UPDATE customers SET ship_to = '{"name":"Konkan Expressway site store","address":"NH-66 camp, Hatkhamba","city":"Kanpur","state":"Uttar Pradesh","gstin":""}' WHERE id = 3;
     UPDATE customers SET ship_to = '{"name":"Sabarmati Roadways, Surat site","address":"Km 214, NH-48, Kamrej","city":"Surat","state":"Gujarat","gstin":""}' WHERE id = 2;
 
     INSERT INTO summary_stats (key, value) VALUES
@@ -456,9 +456,9 @@ function simulatePlant() {
   const RATE_FACTOR = { 1: 1, 2: 0.99, 3: 1, 4: 1, 5: 1.005, 6: 0.995, 7: 1.01, 8: 0.99 };
   const PLATES = { 1: 'MH-12', 2: 'GJ-01', 3: 'MH-08', 4: 'MP-09', 5: 'MH-09', 6: 'MH-40', 7: 'GA-08', 8: 'MP-04' };
   const PROJECTS = {
-    1: ['Pune ring road package 4', 'Pune–Satara NH-48 widening'], 2: ['Ahmedabad–Vadodara expressway overlay', 'SG Highway resurfacing'],
-    3: ['Mumbai–Goa NH-66, Ratnagiri stretch'], 4: ['Indore bypass resurfacing', 'Ujjain road package 3'], 5: ['Kolhapur ring road package 2'],
-    6: ['Nagpur outer ring road, phase 1', 'Wardha road widening'], 7: ['Margao–Panaji highway tack coat'], 8: ['Bhopal–Jabalpur NH-45 wearing course']
+    1: ['Agra ring road package 4', 'Agra–Mathura NH-48 widening'], 2: ['Ahmedabad–Vadodara expressway overlay', 'SG Highway resurfacing'],
+    3: ['Mumbai–Goa NH-66, Kanpur stretch'], 4: ['Indore bypass resurfacing', 'Ujjain road package 3'], 5: ['Jhansi ring road package 2'],
+    6: ['Varanasi outer ring road, phase 1', 'Wardha road widening'], 7: ['Margao–Panaji highway tack coat'], 8: ['Bhopal–Jabalpur NH-45 wearing course']
   };
   // Days from invoice to payment: [from, to, share paid at first (1 = in full)].
   const PAYS = { 1: [24, 33, 1], 2: [20, 29, 1], 3: [47, 58, 1], 4: [29, 36, 0.5], 5: [12, 19, 1], 6: [27, 36, 1], 7: [18, 26, 1], 8: [38, 47, 1] };
@@ -651,10 +651,11 @@ const ALL_TABLES = [
   'qc_requests', 'dashboards', 'subscriptions', 'credit_notes', 'sr_items', 'sales_returns', 'dc_items', 'delivery_challans',
   'quote_items', 'quotes', 'payments', 'invoice_items', 'invoices', 'so_items', 'sales_orders', 'customers', 'po_items',
   'purchase_orders', 'bom_components', 'boms', 'products', 'batch_materials', 'batch_containers', 'production_batches', 'goods_receipts',
-  'raw_material_lots', 'suppliers', 'tanks', 'daily_metrics', 'summary_stats', 'saved_requests'
+  'raw_material_lots', 'suppliers', 'materials', 'tanks', 'daily_metrics', 'summary_stats', 'saved_requests'
 ];
 
 export function rebuildDemo() {
+  setMaterials(builtInMaterials(true));
   exec(ALL_TABLES.map((t) => `DROP TABLE IF EXISTS ${t};`).join('\n'));
   createSchema();
   seedDemo();

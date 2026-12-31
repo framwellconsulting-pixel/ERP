@@ -60,16 +60,23 @@ export function applyStockDeduction(items, products) {
     byCategory[cat] = (byCategory[cat] || 0) + Number(it.qty);
   });
   Object.entries(byCategory).forEach(([cat, qty]) => {
-    const tank = row('SELECT * FROM tanks WHERE category = ? ORDER BY current_mt DESC LIMIT 1', [cat]);
-    if (!tank || tank.current_mt + 1e-9 < qty) {
+    // From the fullest tank first; the rest from the next one.
+    const tanks = rows('SELECT * FROM tanks WHERE category = ? ORDER BY current_mt DESC, id', [cat]);
+    const available = tanks.reduce((s, t) => s + t.current_mt, 0);
+    if (available + 1e-9 < qty) {
       const label = LINES.find((l) => l.output === cat)?.name || 'goods';
       const waiting = row(
         `SELECT COALESCE(SUM(b.finished_qty_mt), 0) AS q FROM qc_requests q JOIN production_batches b ON b.id = q.ref_id
            JOIN tanks t ON t.id = b.output_tank_id
           WHERE q.kind = 'production' AND q.status = 'Pending' AND q.stock_posted = 0 AND t.category = ?`, [cat]).q;
       const qcNote = waiting > 0 ? ` Another ${waiting.toFixed(2)} MT is waiting for QC approval.` : '';
-      throw new Error(`Not enough finished ${label} in stock: ${qty.toFixed(2)} MT needed, ${(tank ? tank.current_mt : 0).toFixed(2)} MT available.${qcNote}`);
+      throw new Error(`Not enough finished ${label} in stock: ${qty.toFixed(2)} MT needed, ${available.toFixed(2)} MT available.${qcNote}`);
     }
-    run('UPDATE tanks SET current_mt = current_mt - ? WHERE id = ?', [qty, tank.id]);
+    let left = qty;
+    tanks.forEach((tank, i) => {
+      const take = i === tanks.length - 1 ? left : Math.min(left, tank.current_mt);
+      if (take > 0) run('UPDATE tanks SET current_mt = current_mt - ? WHERE id = ?', [take, tank.id]);
+      left -= take;
+    });
   });
 }

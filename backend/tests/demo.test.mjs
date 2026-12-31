@@ -76,7 +76,7 @@ test('an untouched demo from an earlier day is rebuilt for today; a demo someone
   assert.ok(!reloaded.DB.getSalesContext().customers.some((c) => c.name === 'Marker customer'));
 
   // Changed by someone, saved yesterday: kept as it is.
-  reloaded.DB.saveCustomer({ name: 'Kept customer', state: 'Maharashtra' });
+  reloaded.DB.saveCustomer({ name: 'Kept customer', state: 'Uttar Pradesh' });
   snap = snapshotOf(reloaded);
   assert.equal(snap.tables.summary_stats.find((s) => s.key === 'user_changes').value, 1);
   snap.tables.summary_stats.find((s) => s.key === 'seed_date').value = yesterday;

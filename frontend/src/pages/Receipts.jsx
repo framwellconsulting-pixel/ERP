@@ -1,11 +1,12 @@
 // Goods receipts. A receipt can be made against an open purchase order line, which then counts as received.
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { MATERIALS, isInLitres, loadText, lotNumber, materialInfo, ownQty, tankText } from '../../../shared/plant.js';
+import { BITUMEN, MATERIALS, isInLitres, loadText, lotNumber, materialInfo, ownQty, tankText } from '../../../shared/plant.js';
 import { del, post, url, useAction, useApi } from '../api.js';
 import { exactQty, formatINR, formatMoney, formatNum, mtDecimals, nowStamp, num } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
 import { isManager, seesPurchasePrices, useSession } from '../session.js';
+import { isLow } from './plantParts.jsx';
 import { Badge, Field, FormModal, Loaded, Progress, percentOf, toast, useForm } from '../ui.jsx';
 import { CorrectionNote, LockedEntry } from './corrections.jsx';
 
@@ -66,7 +67,7 @@ function startForm(data, poItemId) {
   const blank = withMaterial({
     supplierId: text(suppliers[0]?.id), challanNo: '', vehicleNo: '', poItemId: '', challanQty: '', grossKg: '', tareKg: '', challanLitres: '', litres: '',
     freight: '0', tax: '0', remarks: ''
-  }, draft ? draft.material : 'Bitumen', data);
+  }, draft ? draft.material : BITUMEN, data);
   if (!draft) return poItemId ? withPoLine(blank, poItemId, data) : blank;
   return {
     ...blank,
@@ -343,7 +344,7 @@ function StockPreview({ tank, netMt }) {
   const after = percentOf({ ...tank, current_mt: tank.current_mt + netMt });
   const held = tank.reserved; // already promised to items waiting for QC
   const free = Math.max(0, tank.free);
-  const low = now <= tank.reorder_pct ? 'low' : '';
+  const low = isLow(tank) ? 'low' : '';
   return (
     <div id="stock-preview-box">
       <div className="tank-item">

@@ -5,7 +5,8 @@ import { amountInWords, exactQty, formatDate, formatINR, formatMoney, formatMt, 
 import { Field, FormModal, Modal, useForm } from '../ui.jsx';
 import { BillShipFields, Status, TERMS, addressesOf, hasGoods, isOpenInvoice, issuedText, useSend } from './salesParts.jsx';
 
-const COMPANY = { name: 'PetroChem Specialities & Bitumens Pvt. Ltd.', address: 'Plant 1, MIDC Industrial Area, Maharashtra', gstin: '27AAACP4321Q1ZP' };
+// The GSTIN of the plant is still to be filled in. A tax invoice needs it.
+const COMPANY = { name: 'Petrochem Specialities & Bitumens Pvt. Ltd.', address: 'G-13, 14, 29 and 30, Kotwan Industrial Area, Kosi Kalan, Mathura, Uttar Pradesh', gstin: '' };
 const gap = { marginTop: 12 };
 
 /** A new customer, or the one to edit. onSaved gets the customer's id. */
@@ -290,7 +291,7 @@ function InvoiceSheet({ inv }) {
         <div>
           <div className="brand-mark sm">PC</div>
           <h3>{COMPANY.name}</h3>
-          <p>{COMPANY.address}<br />GSTIN: {COMPANY.gstin}</p>
+          <p>{COMPANY.address}{COMPANY.gstin && <><br />GSTIN: {COMPANY.gstin}</>}</p>
         </div>
         <div className="inv-title">
           <h2>TAX INVOICE</h2>
@@ -346,7 +347,7 @@ function InvoiceSheet({ inv }) {
           {inv.payments.map((p) => <CostRow key={p.id} label={[formatDate(p.payment_date), p.mode, p.reference].filter(Boolean).join(' · ')}>{formatMoney(p.amount)}</CostRow>)}
         </div>
       )}
-      <p className="inv-foot">This is a computer-generated invoice from the PetroChem Plant ERP prototype.</p>
+      <p className="inv-foot">This is a computer-generated invoice.</p>
     </div>
   );
 }

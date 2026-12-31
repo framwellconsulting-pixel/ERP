@@ -5,6 +5,7 @@ import { statValue, dayNumber, ensureDieselTank, ensureLine3, rebuildDemo } from
 import { dateOffset } from '../models/common.js';
 import { fillOldAddresses } from '../models/addresses.js';
 import { ensureChargeItems } from '../models/products.js';
+import { loadMaterials } from '../models/materials.js';
 import { ensureQcRequests } from '../models/qc.js';
 
 const count = (table) => row(`SELECT COUNT(*) AS c FROM ${table}`).c;
@@ -22,6 +23,7 @@ export function prepareDatabase({ demo }) {
     ensureLine3();
     ensureDieselTank();
   }
+  loadMaterials();
   ensureChargeItems();
   fillOldAddresses();
   ensureQcRequests();
@@ -30,6 +32,7 @@ export function prepareDatabase({ demo }) {
 export function resetDemo() {
   if (!isDemo()) throw new Error('This database holds real plant data, so it cannot be reset.');
   rebuildDemo();
+  loadMaterials();
   ensureQcRequests();
   return { ok: true };
 }

@@ -15,7 +15,7 @@ export default function Login({ demo, onSignIn, ended }) {
   const submit = (e) => {
     e.preventDefault();
     setError('');
-    run(async () => { onSignIn((await post('/login', { email, password })).user); });
+    run(async () => { await onSignIn((await post('/login', { email, password })).user); });
   };
 
   return (

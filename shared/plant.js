@@ -1,6 +1,6 @@
 // Facts and sums the screens and the server must agree on. No database and no browser code in here.
 
-export const COMPANY_STATE = 'Maharashtra';
+export const COMPANY_STATE = 'Uttar Pradesh';
 export const GST_RATE = 0.18;
 export const PAYMENT_MODES = ['NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'];
 // The most one entry can hold. Far above anything the plant does: a larger figure is a typing mistake.
@@ -12,6 +12,7 @@ export const MAX = {
   otherQty: 1e6, // kg, L, … of an item that is only billed
   orderMt: 1e4, // MT on one line of a purchase order or recipe
   orderQty: 1e7, // the same for kg and litres
+  tankMt: 1e5, // MT, or thousands of litres, in one tank
   truckKg: 2e5, // weight on the weighbridge, or litres in a tanker
   tempC: 400, ph: 14, minutes: 2880
 };
@@ -38,6 +39,17 @@ export const LINES = [
   { id: 'Line 2', name: 'PMB', title: 'PMB', output: 'finished_pmb', targetKey: 'line2_target_mt', targetMt: 25 },
   { id: 'Line 3', name: 'Polymer Bitumen', title: 'Polymer Bitumen', output: 'finished_polymer', targetKey: 'line3_target_mt', targetMt: 12 }
 ];
+// What a tank can hold: raw material, or the output of one line.
+export const TANK_TYPES = [
+  { id: 'bitumen', name: 'Bitumen (main)' },
+  { id: 'bitumen_other', name: 'Other bitumen (VG30, …)' },
+  { id: 'chemical', name: 'Chemicals and additives' },
+  { id: 'polymer', name: 'Polymer' },
+  { id: 'diesel', name: 'Diesel' },
+  ...LINES.map((l) => ({ id: l.output, name: `Finished ${l.name} (${l.id})` }))
+];
+// Where a material added in Plant Setup can be stored. All of them are weighed in kg.
+export const MATERIAL_STORES = TANK_TYPES.filter((t) => ['chemical', 'polymer', 'bitumen_other'].includes(t.id));
 export const lineInfo = (id) => LINES.find((l) => l.id === id);
 export const lineName = (id) => lineInfo(id)?.name || id;
 
@@ -81,18 +93,35 @@ export const MANAGERS = ['Manager', 'Owner'];
 export const COST_ROLES = ['Accountant', ...MANAGERS]; // see all costs and the sales figures
 export const PURCHASE_ROLES = ['Operator', ...COST_ROLES]; // work with purchases, and see the prices there
 
-export const MATERIALS = [
-  { name: 'Bitumen', code: 'BIT', unit: 'MT', purchasable: true, supplierId: 1, defaultRate: 48500 },
+// The raw materials of the sample plant.
+const SAMPLE_MATERIALS = [
+  { name: 'Bitumen', tank: 'bitumen', code: 'BIT', unit: 'MT', purchasable: true, supplierId: 1, defaultRate: 48500 },
   { name: 'Water', code: 'WAT', unit: 'L', purchasable: false, supplierId: null, defaultRate: 0.25 },
-  { name: 'Emulsifier', code: 'EMU', unit: 'kg', purchasable: true, supplierId: 4, defaultRate: 185 },
-  { name: 'Acid', code: 'ACD', unit: 'kg', purchasable: true, supplierId: 5, defaultRate: 42 },
-  { name: 'Latex', code: 'LTX', unit: 'kg', purchasable: true, supplierId: 5, defaultRate: 210 },
-  { name: 'Polymer', code: 'POL', unit: 'kg', purchasable: true, supplierId: 3, defaultRate: 245 },
-  { name: 'Extender oil', code: 'OIL', unit: 'kg', purchasable: true, supplierId: 2, defaultRate: 95 },
-  { name: 'Stabiliser', code: 'STB', unit: 'kg', purchasable: true, supplierId: 4, defaultRate: 310 },
+  { name: 'Emulsifier', tank: 'chemical', code: 'EMU', unit: 'kg', purchasable: true, supplierId: 4, defaultRate: 185 },
+  { name: 'Acid', tank: 'chemical', code: 'ACD', unit: 'kg', purchasable: true, supplierId: 5, defaultRate: 42 },
+  { name: 'Latex', tank: 'chemical', code: 'LTX', unit: 'kg', purchasable: true, supplierId: 5, defaultRate: 210 },
+  { name: 'Polymer', tank: 'polymer', code: 'POL', unit: 'kg', purchasable: true, supplierId: 3, defaultRate: 245 },
+  { name: 'Extender oil', tank: 'chemical', code: 'OIL', unit: 'kg', purchasable: true, supplierId: 2, defaultRate: 95 },
+  { name: 'Stabiliser', tank: 'chemical', code: 'STB', unit: 'kg', purchasable: true, supplierId: 4, defaultRate: 310 },
   // fuel: used up on a batch and part of its cost, but not of its weight.
-  { name: 'Diesel', code: 'DSL', unit: 'L', purchasable: true, supplierId: 2, defaultRate: 90, fuel: true }
+  { name: 'Diesel', tank: 'diesel', code: 'DSL', unit: 'L', purchasable: true, supplierId: 2, defaultRate: 90, fuel: true }
 ];
+// Every real plant has these. The others are added in Plant Setup and kept in the database.
+const BASIC_MATERIALS = [
+  { name: 'Bitumen VG10', tank: 'bitumen', code: 'BIT', unit: 'MT', purchasable: true, supplierId: null, defaultRate: 0 },
+  { name: 'Water', code: 'WAT', unit: 'L', purchasable: false, supplierId: null, defaultRate: 0 },
+  { name: 'Diesel', tank: 'diesel', code: 'DSL', unit: 'L', purchasable: true, supplierId: null, defaultRate: 0, fuel: true }
+];
+/** The main bitumen under every name it can have. It is the only material kept in MT. */
+export const BITUMEN_NAMES = [SAMPLE_MATERIALS[0].name, BASIC_MATERIALS[0].name];
+export const builtInMaterials = (sample) => (sample ? SAMPLE_MATERIALS : BASIC_MATERIALS);
+// The list in use, and the name of the main bitumen in it. The server sets them from the database, the screens from the server.
+export let MATERIALS = SAMPLE_MATERIALS;
+export let BITUMEN = SAMPLE_MATERIALS[0].name;
+export function setMaterials(list) {
+  MATERIALS = list;
+  BITUMEN = list.find((m) => m.tank === 'bitumen').name;
+}
 
 export function materialInfo(name) {
   return MATERIALS.find((m) => m.name.toLowerCase() === String(name).toLowerCase())
