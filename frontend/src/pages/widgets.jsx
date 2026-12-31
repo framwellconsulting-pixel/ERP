@@ -1,9 +1,9 @@
 // The widget library for custom dashboards. render(d, openBatch) gets the data of GET /api/widgets.
 // Render functions must not use hooks: a fault in one shows a message in that widget only.
 import { LINES, lineName, loadText } from '../../../shared/plant.js';
-import { formatDate, formatINR, formatLakhs, formatMt, formatNum, today } from '../format.js';
+import { formatDate, formatINR, formatLakhs, formatMt, formatNum } from '../format.js';
 import { Badge } from '../ui.jsx';
-import { BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, isLow, lowText, runningDraft, sumOutput } from './plantParts.jsx';
+import { BatchStatus, ProductionTrend, TankLevels, averageYield, bitumenStock, coverText, isLatePo, isLow, lowText, runningDraft, sumOutput } from './plantParts.jsx';
 
 const kpi = (label, value, meta, tone = '') => (
   <>
@@ -41,8 +41,6 @@ const table = (heads, rows, empty) => (
 
 const title = (text, note) => <h3 className="card-title">{text}{note && <> <span className="page-subtitle">{note}</span></>}</h3>;
 
-const isLate = (po) => Boolean(po.expected_date) && po.expected_date < today();
-
 function findAlerts(d) {
   const alerts = d.tanks.filter(isLow).map((t) => ({ type: 'danger', title: 'Low stock', desc: lowText(t) }));
   if (d.qc.total) alerts.push({ type: 'warning', title: 'Awaiting QC', desc: `${d.qc.purchase} goods receipts and ${d.qc.production} batches not yet added to inventory` });
@@ -50,7 +48,7 @@ function findAlerts(d) {
   if (correcting.length) alerts.push({ type: 'warning', title: 'Being corrected', desc: `${correcting.join(', ')} taken back from QC and not sent again yet` });
   d.qcFails.forEach((b) => alerts.push({ type: 'danger', title: 'QC fail', desc: `Batch ${b.batch_no} (${b.grade}) rejected by QC, yield ${formatNum(b.yield_pct, 1)}%` }));
   if (d.sales.overdueCount) alerts.push({ type: 'warning', title: 'Overdue invoices', desc: `${d.sales.overdueCount} invoices, ${formatLakhs(d.sales.overdueAmount)} past due` });
-  const late = d.purchases.openPos.filter(isLate);
+  const late = d.purchases.openPos.filter(isLatePo);
   if (late.length) alerts.push({ type: 'warning', title: 'Late deliveries', desc: `${late.length} purchase orders past expected date` });
   return alerts;
 }
@@ -58,7 +56,7 @@ function findAlerts(d) {
 export const WIDGETS = {
   'kpi-bitumen': {
     title: 'Bitumen in stock', category: 'Inventory', size: 1, desc: 'Total bitumen across tanks and days of cover.',
-    render: (d) => kpi('Bitumen in stock', `${formatNum(bitumenStock(d.tanks), 1)} MT`, `≈ ${daysOfCover(d)} days of production`)
+    render: (d) => kpi('Bitumen in stock', `${formatNum(bitumenStock(d.tanks), 1)} MT`, coverText(d))
   },
   'kpi-produced': {
     title: 'Produced today', category: 'Production', size: 1, desc: 'Output of today’s batches, in total and per line.',
@@ -101,8 +99,7 @@ export const WIDGETS = {
           const running = runningDraft(d.drafts, line);
           const latest = running || list[0] || d.batches.find((b) => b.line === line);
           // Output and yield wait for QC: batches still under QC are not counted yet.
-          const withYield = list.filter((b) => b.yield_pct > 0 && b.status !== 'Under QC');
-          const avgYield = withYield.length ? withYield.reduce((s, b) => s + b.yield_pct, 0) / withYield.length : 0;
+          const avgYield = averageYield(list.filter((b) => b.status !== 'Under QC'));
           return (
             <div key={line} className="mini-line">
               <div><strong>{line} · {lineName(line)}</strong> <Badge tone={running ? 'success' : 'neutral'}>{running ? 'Running' : 'Idle'}</Badge></div>
@@ -157,7 +154,7 @@ export const WIDGETS = {
         {title('Recent invoices')}
         {table(['Invoice', 'Customer', '#Balance', 'Status'], d.sales.recentInvoices.map((i) => (
           <tr key={i.id}>
-            <td>{i.invoice_no.slice(-6)}</td>
+            <td>{i.invoice_no}</td>
             <td>{i.customer_name}</td>
             <td className="num">{i.status === 'Draft' ? '—' : formatINR(i.balance)}</td>
             <td><Badge tone={{ Overdue: 'danger', Paid: 'success' }[i.display_status]}>{i.display_status}</Badge></td>
@@ -185,7 +182,7 @@ export const WIDGETS = {
             <td>{po.po_no.slice(-6)}</td>
             <td>{po.supplier_code || po.supplier_name}</td>
             <td>{po.items.filter((it) => it.pending_qty > 0).map((it) => `${it.material} ${formatNum(it.pending_qty, it.unit === 'MT' ? 1 : 0)} ${it.unit}`).join(', ')}</td>
-            <td className={isLate(po) ? 'text-danger' : ''}>{formatDate(po.expected_date)}</td>
+            <td className={isLatePo(po) ? 'text-danger' : ''}>{formatDate(po.expected_date)}</td>
           </tr>
         )), 'No open purchase orders.')}
       </>

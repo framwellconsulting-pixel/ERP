@@ -37,7 +37,7 @@ export function ensureQcRequests() {
 export function getQcRequests() {
   const purchase = rows(
     `SELECT q.*, g.grn_no, g.lot_no, g.material, g.net_mt, g.challan_no, g.vehicle_no, g.challan_qty_mt,
-            g.landed_cost_per_unit, g.remarks AS source_remarks, g.qc_result, g.reopened_by, s.name AS supplier_name, p.po_no
+            g.landed_cost_per_unit, g.remarks AS source_remarks, g.qc_result, g.reopened_by, g.created_at AS received_at, s.name AS supplier_name, p.po_no
        FROM qc_requests q JOIN goods_receipts g ON g.id = q.ref_id
        LEFT JOIN suppliers s ON s.id = g.supplier_id
        LEFT JOIN po_items pi ON pi.id = g.po_item_id LEFT JOIN purchase_orders p ON p.id = pi.po_id

@@ -394,6 +394,7 @@ export function createSchema() {
   // Taken back from QC to correct it, see models/corrections.js. received_by keeps who received the goods.
   ['goods_receipts', 'production_batches'].forEach((table) => addColumn(table, 'reopened_by', 'TEXT'));
   addColumn('goods_receipts', 'received_by', 'TEXT');
+  addColumn('production_batches', 'edits', 'INTEGER NOT NULL DEFAULT 0'); // goes up with every save, so an older screen cannot overwrite a newer draft
   addColumn('invoices', 'for_dc_id', 'INTEGER'); // an extra bill (HCl, water) for the truck of this challan
   // Bill to and ship to, see models/addresses.js. Older documents are filled in when the database is opened.
   addColumn('customers', 'address', 'TEXT');

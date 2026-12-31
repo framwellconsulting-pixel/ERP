@@ -6,7 +6,7 @@ import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { post, useAction, useApi } from '../api.js';
 import { BITUMEN, isInLitres, lineInfo, lineName, loadText } from '../../../shared/plant.js';
-import { containersText, formatDate, formatINR, formatMt, formatNum, formatQty, mtDecimals, today } from '../format.js';
+import { containersText, exactQty, formatDate, formatINR, formatMt, formatNum, formatQty, mtDecimals, today } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
 import { seesCosts, useSession } from '../session.js';
 import { Badge, Chips, DetailGrid, EmptyRow, Kpi, Loaded, Modal, PageHeader, SubTabs, toast } from '../ui.jsx';
@@ -172,7 +172,7 @@ function ReceiptDetails({ r }) {
       ['Vehicle', r.vehicle_no || '—'],
       ['Purchase order', r.po_no || 'Spot purchase'],
       ['Landed cost', costs ? `${formatINR(r.landed_cost_per_unit)} / ${r.unit}` : null],
-      ['Received', `${stampText(r.requested_at)} · ${r.requested_by || '—'}`],
+      ['Received', `${stampText(r.received_at)} · ${r.requested_by || '—'}`],
       ['Stores remarks', r.source_remarks || '—']
     ]}
     />
@@ -211,7 +211,7 @@ function BatchDetails({ r }) {
                 <thead><tr><th>Material</th><th>Lot no.</th><th className="num">Qty</th>{costs && <th className="num">Cost</th>}</tr></thead>
                 <tbody>
                   {materials.map((m) => (
-                    <tr key={m.id}><td>{m.material}</td><td><code>{m.lot_no || '—'}</code></td><td className="num">{formatQty(m.qty, m.unit)}</td>{costs && <td className="num">{formatINR(m.cost)}</td>}</tr>
+                    <tr key={m.id}><td>{m.material}</td><td><code>{m.lot_no || '—'}</code></td><td className="num">{exactQty(m.qty, m.unit)}</td>{costs && <td className="num">{formatINR(m.cost)}</td>}</tr>
                   ))}
                 </tbody>
               </table>

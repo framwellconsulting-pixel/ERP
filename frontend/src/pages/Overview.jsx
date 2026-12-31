@@ -8,7 +8,7 @@ import { canOpen, isManager, seesCosts, useSession } from '../session.js';
 import { Kpi, Loaded, PageHeader, toast } from '../ui.jsx';
 import CustomDashboard from './CustomDashboard.jsx';
 import DashboardTabs from './DashboardTabs.jsx';
-import { BatchModal, BatchStatus, ProductionTrend, TankLevels, bitumenStock, daysOfCover, isLow, lowText, runningDraft, sumOutput } from './plantParts.jsx';
+import { BatchModal, BatchStatus, ProductionTrend, TankLevels, averageCost, averageYield, bitumenStock, coverText, isLow, lowText, runningDraft, sumOutput } from './plantParts.jsx';
 
 export default function Overview() {
   const { user } = useSession();
@@ -40,10 +40,6 @@ const RANGES = [['today', 'Today', 1], ['7days', 'Last 7 days', 7], ['30days', '
 const passed = (list) => list.filter((b) => b.status === 'Done');
 const waiting = (list) => list.filter((b) => b.status === 'Under QC');
 const failed = (list) => list.filter((b) => b.status === 'QC fail');
-const average = (list, field) => {
-  const valid = list.filter((b) => b[field] > 0);
-  return valid.length ? valid.reduce((s, b) => s + b[field], 0) / valid.length : 0;
-};
 
 function PlantOverview({ dashboards }) {
   const navigate = useNavigate();
@@ -66,7 +62,8 @@ function PlantOverview({ dashboards }) {
         const { tanks, filteredBatches, metrics, sales } = data;
         const days = RANGES.find(([id]) => id === range)[2];
         const period = range === 'today' ? 'today' : `last ${days} days`;
-        const targetOf = (l) => (data.stats[l.targetKey] || l.targetMt) * days;
+        const targetOf = (l) => (data.stats[l.targetKey] || 0) * days; // 0: the plant has not given one
+        const target = LINES.reduce((s, l) => s + targetOf(l), 0);
         // Output counts only what QC has passed into the tanks. Batches still under QC are shown as
         // awaiting QC and stay out of output, yield and cost until QC decides.
         const awaitingMt = sumOutput(waiting(filteredBatches));
@@ -84,10 +81,10 @@ function PlantOverview({ dashboards }) {
             </PageHeader>
 
             <div className={sales ? 'grid-4' : 'grid-2'}>
-              <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={`≈ ${daysOfCover(data)} days of production`} />
+              <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={coverText(data)} />
               <Kpi
                 label={`Produced ${period} (all lines)`} value={`${formatNum(sumOutput(passed(filteredBatches)), 1)} MT`}
-                meta={`QC passed · target ${LINES.reduce((s, l) => s + targetOf(l), 0)} MT${awaitingMt > 0 ? ` · ${formatNum(awaitingMt, 1)} MT awaiting QC` : ''}`}
+                meta={`QC passed${target ? ` · target ${target} MT` : ''}${awaitingMt > 0 ? ` · ${formatNum(awaitingMt, 1)} MT awaiting QC` : ''}`}
               />
               {sales && (
                 <>
@@ -181,11 +178,11 @@ function LineCard({ line: { id: line, title }, data, target, costs }) {
       </div>
       <div className="line-metrics">
         <Metric label="Current / latest batch">{latest ? `${latest.batch_no.slice(-6)} · ${latest.grade || 'grade not set'}` : '—'}</Metric>
-        <Metric label="Output / target">{formatNum(sumOutput(passed(list)), 1)} / {target} MT</Metric>
-        <Metric label="Avg yield">{formatNum(average([...passed(list), ...failed(list)], 'yield_pct'), 1)}%</Metric>
+        <Metric label={target ? 'Output / target' : 'Output'}>{formatNum(sumOutput(passed(list)), 1)}{target > 0 && ` / ${target}`} MT</Metric>
+        <Metric label="Avg yield">{formatNum(averageYield([...passed(list), ...failed(list)]), 1)}%</Metric>
         <Metric label="Passed · in QC · failed">{passed(list).length} · {waiting(list).length} · {failed(list).length}</Metric>
       </div>
-      {costs && <div className="kpi-meta">Avg cost / MT (QC passed): <strong>{formatINR(average(passed(list), 'cost_per_mt'))}</strong></div>}
+      {costs && <div className="kpi-meta">Avg cost / MT (QC passed): <strong>{formatINR(averageCost(passed(list)))}</strong></div>}
     </div>
   );
 }

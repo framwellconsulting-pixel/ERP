@@ -13,6 +13,7 @@ import { KeptEntry, useKept } from '../kept.jsx';
 import { Field, Loaded, toast, useForm } from '../ui.jsx';
 import { BillShipFields, TERMS, addressesOf, sum } from './salesParts.jsx';
 import { CustomerWindow, ItemWindow } from './salesWindows.jsx';
+import { PickList } from './setupWindows.jsx';
 
 const KINDS = {
   challans: {
@@ -47,7 +48,7 @@ export default function SalesForm({ tab }) {
         const source = findSource(tab, ctx, id, params);
         // A challan is for goods. An invoice can also be for HCl, water or an item added here.
         if (tab === 'challans' && !ctx.products.length) return <NoProducts />;
-        return source.missing ? <NoLongerOpen tab={tab} /> : <Form tab={tab} ctx={ctx} source={source} />;
+        return source.missing ? <NoLongerOpen tab={tab} /> : <Form tab={tab} ctx={ctx} source={source} refresh={q.refresh} />;
       }}
     </Loaded>
   );
@@ -71,7 +72,7 @@ function NoLongerOpen({ tab }) {
 
 const text = (value) => String(value ?? '');
 
-function Form({ tab, ctx, source: { doc, from } }) {
+function Form({ tab, ctx, refresh, source: { doc, from } }) {
   const navigate = useNavigate();
   const kind = KINDS[tab];
   const { products, finishedStock } = ctx;
@@ -93,7 +94,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
   const addable = locked ? charges : tab === 'invoices' ? [...products, ...charges] : products;
   const nextLine = () => newLine(addable.find((p) => !lines.some((l) => l.productId === p.id)) || addable[0]);
   const toLines = (items) => items.map((it) => ({ productId: it.product_id, qty: text(it.qty || ''), rate: text(it.rate) }));
-  const termsOf = (customer) => (TERMS.some(([days]) => days === customer?.terms_days) ? customer.terms_days : null);
+  const termsOf = (customer) => customer?.terms_days ?? null;
 
   const [lines, setLines] = useState(() => (extra ? [newLine(charges[0])] : doc ? toLines(doc.items) : [newLine(addable[0])]));
   const { form, set, bind } = useForm(() => {
@@ -112,6 +113,8 @@ function Form({ tab, ctx, source: { doc, from } }) {
   });
   const customer = customers.find((c) => text(c.id) === form.customerId);
   const setLine = (i, change) => setLines(lines.map((l, n) => (n === i ? { ...l, ...change } : l)));
+
+  const pickItem = (i, id, added) => setLine(i, { productId: Number(id), rate: text((added || addable.find((p) => p.id === Number(id))).rate || '') });
 
   const dueFrom = (date, terms) => addDays(date || ctx.today, Number(terms));
   const pickCustomer = (id, list = customers) => {
@@ -174,7 +177,9 @@ function Form({ tab, ctx, source: { doc, from } }) {
   // ---------- Page ----------
 
   const back = () => navigate(`/sales/${tab}`);
-  const docNo = tab === 'challans' ? ctx.nextDcNo : ctx.nextInvoiceNo;
+  // Invoice numbers start again on 1 April, by the date of the invoice.
+  const yearOf = (date) => Number(date.slice(0, 4)) - (date.slice(5, 7) < '04' ? 1 : 0);
+  const docNo = tab === 'challans' ? ctx.nextDcNo : yearOf(form.date) === yearOf(ctx.today) ? ctx.nextInvoiceNo : 'Given when saved';
   const title = extra ? `Extra bill for ${doc.vehicle_no || doc.dc_no}` : doc ? `${kind.title} from ${doc.dc_no}` : kind.title;
 
   const vehicleField = <Field label="Vehicle / tanker no."><input type="text" id="d-vehicle" maxLength={30} placeholder="MH-12-TR-0000" {...bind('vehicle')} /></Field>;
@@ -217,7 +222,7 @@ function Form({ tab, ctx, source: { doc, from } }) {
               {tab === 'invoices' && (
                 <>
                   <Field label="Invoice date"><input type="date" id="d-date" value={form.date} onChange={(e) => set({ date: e.target.value, due: dueFrom(e.target.value, form.terms) })} /></Field>
-                  <Field label="Terms"><select id="d-terms" value={form.terms} onChange={(e) => set({ terms: e.target.value, due: dueFrom(form.date, e.target.value) })}>{TERMS.map(([days, label]) => <option key={days} value={days}>{label}</option>)}</select></Field>
+                  <Field label="Terms"><select id="d-terms" value={form.terms} onChange={(e) => set({ terms: e.target.value, due: dueFrom(form.date, e.target.value) })}>{(TERMS.some(([days]) => text(days) === form.terms) ? TERMS : [...TERMS, [form.terms, `Net ${form.terms}`]]).map(([days, label]) => <option key={days} value={days}>{label}</option>)}</select></Field>
                   <Field label="Due date"><input type="date" id="d-due" {...bind('due')} /></Field>
                   {locked && <Field label="Delivery challan"><input type="text" readOnly value={[challan.dc_no, challan.so_no].filter(Boolean).join(' · ')} /></Field>}
                   {vehicleField}
@@ -242,9 +247,9 @@ function Form({ tab, ctx, source: { doc, from } }) {
                       <tr key={i}>
                         <td>{i + 1}</td>
                         <td>
-                          <select className="dl-prod" aria-label="Item" disabled={fixed} value={l.productId} onChange={(e) => { const p = choices.find((x) => x.id === Number(e.target.value)); setLine(i, { productId: p.id, rate: text(p.rate || '') }); }}>
-                            {choices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                          </select>
+                          {locked ? (
+                            <select className="dl-prod" aria-label="Item" disabled={fixed} value={l.productId} onChange={(e) => pickItem(i, e.target.value)}>{choices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                          ) : <PickList kind="product" className="dl-prod" aria-label="Item" value={l.productId} options={choices.map((p) => [p.id, p.name])} refresh={refresh} onPick={(id, added) => pickItem(i, id, added)} />}
                         </td>
                         <td className="num page-subtitle">{charge ? '—' : `${formatNum(stock(tankOf(l)), 1)} MT`}</td>
                         <td className="num"><div className="input-suffix"><input type="number" className="dl-qty" min="0" step="0.001" placeholder="0.00" aria-label="Quantity" readOnly={fixed} value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} /><span>{charge ? charges.find((c) => c.id === l.productId).unit : 'MT'}</span></div></td>

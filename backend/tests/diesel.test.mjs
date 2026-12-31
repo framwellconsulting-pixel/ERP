@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rows, run, exec } from '../storage/db.js';
-import { receiptFormFor } from '../views/forRole.js';
 import { initializedEnv, newFile, openEnv, plantDate, snapshotOf, saveSnapshot } from './helpers/env.mjs';
 
 const near = (a, b, what = '') => assert.ok(Math.abs(a - b) < 1e-6, `${what} expected ${b}, got ${a}`);
@@ -82,18 +81,14 @@ test('a draft that changes between diesel and a weighed material keeps no quanti
   assert.match(done.lotNo, /^LOT-DSL-/);
 });
 
-test('a diesel order is received in parts, in litres; the gate needs no price', async () => {
+test('a diesel order is received in parts, in litres', async () => {
   const { DB } = await initializedEnv();
   const [{ poId }] = DB.createPurchaseOrders([{ material: 'Diesel', qty: 1000, rate: 91.5, supplierId: 2 }]);
   const line = () => DB.getPurchaseOrders().find((p) => p.id === poId);
   const item = line().items[0];
   assert.deepEqual([item.unit, item.qty, item.amount], ['L', 1000, 91500]);
-  const first = receipt(DB, { litres: 400, poItemId: item.id, atGate: true, rate: undefined, freight: undefined, tax: undefined });
+  const first = receipt(DB, { litres: 400, poItemId: item.id });
   assert.equal(line().items[0].under_qc_qty, 400);
-  assert.equal(grnRow(first.grnId).rate, 91.5, 'the rate of the order');
-  const spot = receipt(DB, { litres: 50, atGate: true, rate: undefined });
-  assert.ok(grnRow(spot.grnId).rate > 80 && grnRow(spot.grnId).rate < 95, 'the last rate paid');
-  assert.doesNotMatch(JSON.stringify(receiptFormFor({ role: 'Gatekeeper' }, DB.getGrnContext())), /"rate"|landed|freight|91\.5/);
   decide(DB, first.qcRequestId);
   assert.deepEqual([line().status, line().items[0].received_qty], ['Partially received', 400]);
   near(line().open_value, 600 * 91.5);

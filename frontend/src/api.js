@@ -1,6 +1,7 @@
 // Talks to the server. Every screen reads with useApi() and saves with useAction().
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router';
+import { setMaterials } from '../../shared/plant.js';
 import { send, whenBack } from './connection.js';
 
 export { useAction } from './action.js';
@@ -18,7 +19,12 @@ async function request(method, path, body) {
   throw new Error(data.error || 'The server did not answer properly. Try again.');
 }
 
-export const get = (path) => request('GET', path);
+// A form comes with the materials as they are now, so a name added or changed by someone else is there without signing in again.
+export async function get(path) {
+  const data = await request('GET', path);
+  if (data.materialList) setMaterials(data.materialList);
+  return data;
+}
 export const post = (path, body = {}) => request('POST', path, body);
 export const del = (path) => request('DELETE', path);
 
@@ -32,6 +38,7 @@ export function url(path, params = {}) {
  * Loads a page's data, and loads it again on every navigation, so a page never shows old stock.
  * live: also refresh every minute and when the user comes back to the tab. Only for pages without a form.
  * at: when the data was loaded, for "updated 10:32:05".
+ * refresh: loads the data again without a new version, so a form that is being filled in stays as it is.
  * version goes up with every load: use it as the key of a form, so the form starts again with the new data.
  */
 export function useApi(path, { live = false } = {}) {
@@ -39,6 +46,10 @@ export function useApi(path, { live = false } = {}) {
   const [nonce, setNonce] = useState(0);
   const [state, setState] = useState({ path: null, data: null, error: null, version: 0, at: null });
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const refresh = useCallback(async () => {
+    const data = await get(path);
+    setState((s) => (s.path === path ? { ...s, data, error: null, at: new Date() } : s));
+  }, [path]);
 
   useEffect(() => {
     let current = true;
@@ -51,10 +62,10 @@ export function useApi(path, { live = false } = {}) {
 
   useEffect(() => {
     if (!live) return undefined;
-    const refresh = () => { if (!document.hidden) reload(); };
-    const timer = setInterval(refresh, 60000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+    const again = () => { if (!document.hidden) reload(); };
+    const timer = setInterval(again, 60000);
+    document.addEventListener('visibilitychange', again);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', again); };
   }, [live, reload]);
 
   // A load that failed is tried again once the connection is back. A form keeps what it has.
@@ -62,5 +73,5 @@ export function useApi(path, { live = false } = {}) {
   useEffect(() => (failed ? whenBack(reload) : undefined), [failed, reload]);
 
   const ready = state.path === path;
-  return { data: ready ? state.data : null, error: ready ? state.error : null, version: state.version, at: state.at, reload };
+  return { data: ready ? state.data : null, error: ready ? state.error : null, version: state.version, at: state.at, reload, refresh };
 }

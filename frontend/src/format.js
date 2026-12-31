@@ -7,6 +7,9 @@ export const formatINR = (val) => `₹ ${(Number(val) || 0).toLocaleString('en-I
 /** Rupees with paise, for invoices and payments, where the figures must add up. */
 export const formatMoney = (val) => `₹ ${(Number(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+/** A rate: whole rupees, or with paise when it has them. */
+export const formatRate = (val) => (Number.isInteger(Number(val) || 0) ? formatINR(val) : formatMoney(val));
+
 export const formatNum = (val, decimals = 2) => (Number(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
 /** Tonnes: 2 decimals, or 3 when the quantity has odd kilograms. */

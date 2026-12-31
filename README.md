@@ -39,9 +39,9 @@ This starts the backend and the frontend together. Open the `Local` address it p
 | Accountant | `accountant@petrochem.in` | Overview, Purchases, Sales |
 | Supervisor / Operator | `operator@petrochem.in` | Overview (no costs or sales), New Production Batch, Purchases |
 | QC lab operator | `qc@petrochem.in` | QC Dashboard only, without prices |
-| Gatekeeper / Warehouse | `gatekeeper@petrochem.in` | Goods receipt only, without prices |
+| Gatekeeper / Warehouse | `gatekeeper@petrochem.in` | Goods receipt only, with its cost |
 
-The server checks these limits too: a QC or gatekeeper sign-in is never sent a price, and an operator never a sales figure. **Reset Demo DB** (Manager and Owner) replaces everything with fresh sample data.
+The server checks these limits too: a QC sign-in is never sent a price, a gatekeeper only the prices of the goods receipt, and an operator never a sales figure. **Reset Demo DB** (Manager and Owner) replaces everything with fresh sample data.
 
 ### With real data
 

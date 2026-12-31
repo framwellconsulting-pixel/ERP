@@ -1,7 +1,7 @@
 // Finished products, and the extra items that can only be billed: HCl, water, and those people add on an invoice.
 import { rows, row, run, transaction } from '../storage/db.js';
 import { ITEM_UNITS } from '../../shared/plant.js';
-import { MAX, checkNumber, fieldText, lineInfo, round2 } from './common.js';
+import { MAX, checkNumber, fieldText, isInUse, lineInfo, refuseInUse, round2 } from './common.js';
 
 // Extra items sit in the products table under this category instead of a tank. Billing them moves no stock,
 // because no tank holds them, and their quantities are never added to the tonnes.
@@ -23,8 +23,18 @@ function checkHsn(value, what) {
 }
 
 const USED_IN = ['invoice_items', 'dc_items', 'so_items', 'quote_items', 'sr_items', 'boms', 'subscriptions'];
-const isUsed = (p) => USED_IN.some((table) => row(`SELECT 1 AS x FROM ${table} WHERE product_id = ? LIMIT 1`, [p.id]))
+const isUsed = (p) => isInUse(USED_IN.map((table) => [table, 'product_id']), p.id)
   || Boolean(row('SELECT 1 AS x FROM production_batches WHERE line = ? AND grade = ? LIMIT 1', [p.line, p.grade]));
+
+export function deleteProduct(id) {
+  return transaction(() => {
+    const product = row('SELECT * FROM products WHERE id = ? AND tank_category != ?', [Number(id), CHARGE]);
+    if (!product) throw new Error('Product not found.');
+    if (isUsed(product)) refuseInUse(product.name);
+    run('DELETE FROM products WHERE id = ?', [product.id]);
+    return { ok: true };
+  });
+}
 
 /** Adds a product, which is a grade that one line makes, or changes the one with this id. Without a rate, it is typed on each invoice. */
 export function saveProduct(payload) {

@@ -13,12 +13,11 @@ export function latestRate(material) {
 
 // What the supplier last charged, before freight and tax: the rate to suggest on orders and receipts.
 // Suggesting the landed rate would add freight and tax a second time.
-// With a supplier, that supplier's last rate comes first.
-export function latestPurchaseRate(material, supplierId = null) {
+export function latestPurchaseRate(material) {
   const grn = row(
     `SELECT rate FROM goods_receipts WHERE LOWER(material) = LOWER(?) AND status = 'Confirmed' AND qc_result = 'Accepted' AND rate > 0
-      ORDER BY supplier_id IS ? DESC, created_at DESC, id DESC LIMIT 1`,
-    [material, supplierId]
+      ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [material]
   );
   return round2(grn ? grn.rate : materialInfo(material).defaultRate);
 }
@@ -86,6 +85,10 @@ export function onOrderQty(material) {
   ).reduce((s, i) => s + Math.max(poPending(i), i.under_qc_qty), 0);
 }
 
+// A second bitumen, such as VG30, is entered as a material in kg. In every sum it is bitumen, not an additive.
+export const otherBitumenMt = (batchId) => rows('SELECT material, qty FROM batch_materials WHERE batch_id = ?', [batchId])
+  .filter((m) => materialInfo(m.material).tank === 'bitumen_other').reduce((s, m) => s + m.qty, 0) / 1000;
+
 export const poPending = (item) => (item.received_qty < item.qty * 0.98 ? item.qty - item.received_qty : 0);
 
 export function oldestLot(material, tankId) {
@@ -94,7 +97,7 @@ export function oldestLot(material, tankId) {
     SELECT lot_no, landed_rate, remaining_qty, unit
     FROM raw_material_lots
     WHERE LOWER(material) = LOWER(?)
-      AND remaining_qty > 0
+      AND remaining_qty > 1e-9
       AND qc_status = 'Accepted'`;
   if (tankId) {
     sql += ' AND tank_id = ?';

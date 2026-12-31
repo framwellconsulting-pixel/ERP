@@ -1,9 +1,22 @@
 // The storage tanks. Their stock is changed only by receipts, batches and sales.
 import { rows, row, run, transaction } from '../storage/db.js';
-import { MAX, TANK_TYPES, checkNumber, fieldText, tankText } from './common.js';
+import { MAX, TANK_TYPES, checkNumber, fieldText, isInUse, refuseInUse, tankText } from './common.js';
 import { tankSpace } from './stock.js';
 
 export const getTanks = () => rows('SELECT * FROM tanks ORDER BY id');
+
+const USES = [['raw_material_lots', 'tank_id'], ['goods_receipts', 'tank_id'], ['production_batches', 'output_tank_id'], ['production_batches', 'bitumen_tank_id']];
+
+export function deleteTank(id) {
+  return transaction(() => {
+    const tank = row('SELECT * FROM tanks WHERE id = ?', [Number(id)]);
+    if (!tank) throw new Error('Tank not found.');
+    if (tank.current_mt > 1e-9) throw new Error(`${tank.name} still holds ${tankText(tank, tank.current_mt, 2)}, so it cannot be deleted.`);
+    if (isInUse(USES, tank.id)) refuseInUse(tank.name);
+    run('DELETE FROM tanks WHERE id = ?', [tank.id]);
+    return { ok: true };
+  });
+}
 
 /** Adds an empty tank, or changes the one with this id; what a tank holds stays as it is. The capacity is in MT, for diesel in litres. */
 export function saveTank(payload) {

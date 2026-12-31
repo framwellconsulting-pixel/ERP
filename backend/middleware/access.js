@@ -16,7 +16,7 @@ export function allow(...roles) {
 
 // Set by the server only. Without this, a request could back-date a document or mark an invoice as paid.
 function cleanBody(req, res, next) {
-  const { createdAt, amountPaid, atGate, ...rest } = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const { createdAt, amountPaid, ...rest } = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   req.body = checkShape(rest);
   next();
 }

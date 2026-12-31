@@ -7,7 +7,7 @@ import { documentText, productsOf, itemsWithProduct, cleanDocItems, checkOneRate
 // so_no: challans from before sales orders were removed still show their order number.
 export function getChallans() {
   return rows(
-    `SELECT d.*, c.name AS customer_name, o.so_no, i.invoice_no FROM delivery_challans d
+    `SELECT d.*, c.name AS customer_name, o.so_no, i.invoice_no, i.status AS invoice_status FROM delivery_challans d
        LEFT JOIN customers c ON c.id = d.customer_id LEFT JOIN sales_orders o ON o.id = d.so_id
        LEFT JOIN invoices i ON i.dc_id = d.id ORDER BY d.id DESC`
   ).map((d) => ({ ...withAddresses(d), items: itemsWithProduct('dc_items', 'dc_id', d.id) }));

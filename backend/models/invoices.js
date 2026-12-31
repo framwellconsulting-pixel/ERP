@@ -6,8 +6,11 @@ import { CHARGE } from './products.js';
 import { documentText, productsOf, cleanDocItems, checkOneRate, goodsOf, applyStockDeduction } from './salesItems.js';
 import { returnableQty } from './salesReturns.js';
 
-// The plant wrote its invoices 1 to 5 of 2026-27 outside the ERP.
-export const nextInvoiceNo = () => nextDocNo('invoices', 'invoice_no', financialYearly('PSBPL'), 117, 2, 5);
+// The number belongs to the financial year of the invoice date: a March invoice typed in April stays in the old year.
+export function nextInvoiceNo(date) {
+  const prefix = financialYearly('PSBPL', date);
+  return nextDocNo('invoices', 'invoice_no', prefix, 117, 2, prefix === 'PSBPL/26-27/' ? 5 : 0); // 1 to 5 of 2026-27 were written outside the ERP
+}
 
 export function invoiceDisplayStatus(inv, today = dateOffset(0)) {
   if ((inv.status === 'Unpaid' || inv.status === 'Partially paid') && inv.due_date < today) return 'Overdue';
@@ -60,7 +63,7 @@ export function insertInvoiceRow(payload, { deductStock, source }) {
 
   const addresses = payload.billTo || payload.shipTo ? sentAddresses(payload) : source ? withAddresses(source) : customerAddresses(customer);
   const totals = computeTotals(items, addresses.bill_to.state);
-  const invoiceNo = nextInvoiceNo();
+  const invoiceNo = nextInvoiceNo(payload.invoiceDate);
   run(
     `INSERT INTO invoices (invoice_no, customer_id, so_id, invoice_date, due_date, status, subtotal, cgst, sgst, igst,
       total, amount_paid, vehicle_no, notes, bill_to, ship_to, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -105,10 +108,8 @@ export function createInvoice(payload) {
       const goods = new Set(goodsOf(sent).map((s) => Number(s.productId)));
       items.push(...sent.filter((s) => !goods.has(Number(s.productId))));
     }
-    if (!dc) {
-      items = cleanDocItems(items, { charges: true });
-      checkOneRate(items);
-    }
+    items = cleanDocItems(items, { charges: true });
+    checkOneRate(items);
     // An extra bill for a truck that already left: only items such as HCl and water, because its goods are on the challan.
     const truck = payload.forDcId ? row('SELECT * FROM delivery_challans WHERE id = ?', [Number(payload.forDcId)]) : null;
     if (payload.forDcId) {

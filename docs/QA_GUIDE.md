@@ -25,7 +25,7 @@ Then test by hand **only the row you changed**:
 | `backend/models/addresses.js`, customers | A customer in another state, and a different ship to. Check the GST and the printed invoice |
 | `LINES` in `shared/plant.js`, products, tanks | A batch on every line, to QC and into its own tank. The three line cards on Overview |
 | `backend/storage/`: saving, dates, numbers, uploads | Two people saving together; restart the server; Reset Demo DB |
-| `backend/routes/`, `controllers/`, `middleware/`, `views/`: an address, sign-in, roles | Ask for it as each role, and signed out. QC and Gatekeeper must never receive a price, Operator never a sales figure |
+| `backend/routes/`, `controllers/`, `middleware/`, `views/`: an address, sign-in, roles | Ask for it as each role, and signed out. QC must never receive a price, the Gatekeeper only those of the goods receipt, Operator never a sales figure |
 | One screen in `frontend/src/pages/` | That screen as every role that can open it, on a phone width, with a double-click on each saving button |
 | `frontend/src/App.jsx`, `ui.jsx` (menu, login, pop-ups) | Log in as all six roles; log out and in as someone else in the same tab |
 | `frontend/src/styles.css` | `node frontend/tests/check.mjs C:/some/folder` saves a picture of every page. Print one invoice |
@@ -116,7 +116,10 @@ A full QA of everything is only needed when the storage changes (for example a m
 - `middleware/access.js` refuses a list where a number belongs, more than 200 rows, and text over 2,000 characters.
 - Every figure goes through `checkNumber()` with a limit from `MAX` in `shared/plant.js`: for example ₹ 1 crore per unit, 1,000 MT on a sales line, 200 t on the weighbridge, 400 °C, pH 14. Nothing is quietly turned into 0.
 - A date is at most 5 years back and 10 years ahead. Payments, returns, credit notes and issued invoices cannot be in the future. A due date is at most one year after the invoice.
-- Credit notes for an invoice cannot add up to more than the invoice. A receipt needs a tare weight, or the empty truck would count as material.
+- Credit notes for an invoice, with its returns, cannot add up to more than the invoice: a return is credited with what is left.
+- A line without a quantity is refused by name, never dropped. An invoice number follows the financial year of the invoice date. A second bitumen such as VG30 counts as bitumen in every sum. A batch draft changed by someone else since it was opened cannot be overwritten.
+- Weights, readings and the supplier always start empty. Without its own target a plant sees none.
+- A receipt needs a tare weight, or the empty truck would count as material.
 
 **Roles**
 
@@ -124,7 +127,7 @@ A full QA of everything is only needed when the storage changes (for example a m
 |---|---|---|---|
 | Operator | Overview, New Production Batch, Purchases | On Purchases and the batch form. No costs on Overview and batch details, no sales figures | |
 | QC | QC | None | Approve and reject |
-| Gatekeeper | Goods receipt | None. The server fills in the rate | |
+| Gatekeeper | Goods receipt | On the goods receipt, which needs a rate | |
 | Accountant | Overview, Purchases, Sales | All | Correct the cost of a receipt whose lot is unused |
 | Manager, Owner | All | All | All of the above, edit entries that wait for QC, custom dashboards, daily report, Plant Setup, reset the demo |
 
@@ -157,7 +160,7 @@ An unknown role gets nothing. The Inventory page is built but not in the menu fo
 - The browser-only app keeps its data in one browser, has no real passwords, and its roles only hide pages. The server version fixes all three.
 - The server version has not been put online yet: hosting, HTTPS, a backup copy outside the server and an automatic restart are still to come.
 - A new server database is empty, with only VG10 bitumen, water and diesel as materials. Tanks, products and opening stock have to be entered before go-live.
-- Plant Setup (Manager, Owner) adds and edits tanks and products, and adds raw materials and suppliers; nothing there can be deleted, and materials and suppliers cannot be edited. An item added on an invoice moves no stock, and cannot be edited or deleted yet.
+- Plant Setup (Manager, Owner) adds, edits and deletes tanks, products, raw materials and suppliers. What a saved entry uses, also a draft, can be renamed but not deleted. Bitumen, water and diesel always stay. The Manager and the Owner can also add a missing name from the last choice of a dropdown; what was typed in the form stays. An item added on an invoice moves no stock, and cannot be edited or deleted yet.
 - Line 3 (Polymer Bitumen) works with placeholder figures: its target, tank size, rate and recipe. The container sizes in the sample data are made up too. The owner has to give the real ones.
 - Challans have no print view. Only invoices and the daily report print.
 - Quotes and sales orders are gone from the screens. Their old tables and data stay in the database.

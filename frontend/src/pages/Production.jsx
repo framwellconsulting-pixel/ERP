@@ -3,12 +3,13 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { BITUMEN, LINES, MATERIALS, batchInputKg, lineInfo, materialInfo, readOutput } from '../../../shared/plant.js';
 import { post, url, useAction, useApi } from '../api.js';
-import { containersText, exactQty, formatINR, formatMoney, formatMt, formatNum, num } from '../format.js';
+import { containersText, exactQty, formatINR, formatMt, formatNum, formatRate, num } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
 import { isManager, useSession } from '../session.js';
 import { Badge, Field, Loaded, PageHeader, percentOf, toast } from '../ui.jsx';
 import { CorrectionNote, LockedEntry } from './corrections.jsx';
 import { TankBar, isLow } from './plantParts.jsx';
+import { PickList, cleanName } from './setupWindows.jsx';
 
 const BLEND = {
   gradeLabel: 'Grade', store: 'polymer', bitumenTemp: 175,
@@ -26,7 +27,6 @@ const SETUP = {
   'Line 3': BLEND
 };
 const additives = () => MATERIALS.filter((m) => m.name !== BITUMEN);
-const rateText = (rate) => (rate > 0 && rate < 1 ? formatMoney(rate) : formatINR(rate)); // water costs ₹ 0.25 per litre
 
 // The line, and the draft being edited, are kept while the user looks at other pages.
 export default function Production() {
@@ -46,7 +46,7 @@ export default function Production() {
             {LINES.map((l) => <button key={l.id} type="button" className={`tab-btn ${l.id === line ? 'active' : ''}`} data-line={l.id} onClick={() => blank(l.id)}>{l.id} · {l.title}</button>)}
           </div>
           {data.grades.length && data.tanks.some((t) => t.category === lineInfo(line).output)
-            ? data.draft?.reopened_by && !isManager(user) ? <LockedEntry draft={data.draft} isBatch onNew={() => blank(line)} /> : <Batch key={q.version} data={data} line={line} blank={blank} />
+            ? data.draft?.reopened_by && !isManager(user) ? <LockedEntry draft={data.draft} isBatch onNew={() => blank(line)} /> : <Batch key={q.version} data={data} refresh={q.refresh} line={line} blank={blank} />
             : <div className="card" id="line-not-set-up"><h3 className="card-title">{line} is not set up yet</h3><p className="page-subtitle">It needs a product and a storage tank before a batch can be entered. {isManager(user) ? 'Add them in Plant Setup.' : 'Ask the Manager or the Owner to add them in Plant Setup.'}</p>{isManager(user) && <button type="button" className="btn btn-primary btn-sm" id="open-setup" onClick={() => navigate('/setup')}>Open Plant Setup</button>}</div>}
         </>
       )}
@@ -57,7 +57,6 @@ export default function Production() {
 const NO_CONTAINER = { capacityKg: '', count: '' };
 
 function startForm({ draft, draftMaterials, draftContainers, tanks }, line) {
-  const { bitumenTemp } = SETUP[line];
   const known = SETUP[line].inputs.filter((name) => MATERIALS.some((m) => m.name === name));
   const inputs = known.length > 1 ? known : [...known, '']; // a plant with its own materials starts with an empty row
   const text = (value) => String(value ?? '');
@@ -66,19 +65,20 @@ function startForm({ draft, draftMaterials, draftContainers, tanks }, line) {
   const rows = names.map((r, i) => ({ ...r, id: i }));
   if (!draft) {
     return {
-      grade: '', outputTankId: first(lineInfo(line).output), bitumenTankId: first('bitumen'), bitumenQty: '', bitumenTemp: text(bitumenTemp),
-      soapPh: '2.4', blendTemp: '180', mixTime: '90', containers: [{ ...NO_CONTAINER, id: 0 }], time: '', remarks: '', rows
+      grade: '', outputTankId: first(lineInfo(line).output), bitumenTankId: first('bitumen'), bitumenQty: '', bitumenTemp: '',
+      // Readings are never filled in for the operator: QC could not tell them from measured ones.
+      soapPh: '', blendTemp: '', mixTime: '', containers: [{ ...NO_CONTAINER, id: 0 }], time: '', remarks: '', rows
     };
   }
   return {
     grade: text(draft.grade), outputTankId: text(draft.output_tank_id), bitumenTankId: text(draft.bitumen_tank_id), bitumenQty: text(draft.bitumen_qty_mt || ''),
-    bitumenTemp: text(draft.bitumen_temp_c), soapPh: text(draft.soap_ph), blendTemp: text(draft.blending_temp_c), mixTime: text(draft.mixing_time_min),
+    bitumenTemp: text(draft.bitumen_temp_c || ''), soapPh: text(draft.soap_ph || ''), blendTemp: text(draft.blending_temp_c || ''), mixTime: text(draft.mixing_time_min || ''),
     containers: (draftContainers.length ? draftContainers : [NO_CONTAINER]).map((c, id) => ({ id, capacityKg: text(c.capacityKg), count: text(c.count) })),
     time: [draft.start_time, draft.end_time].filter(Boolean).join(' – '), remarks: text(draft.remarks), rows
   };
 }
 
-function Batch({ data, line, blank }) {
+function Batch({ data, refresh, line, blank }) {
   const navigate = useNavigate();
   const { tanks, grades, containerSizes, recentEntries, nextBatchNo, fifoRates, bitumenTankLots, draft } = data;
   const setup = SETUP[line];
@@ -122,6 +122,7 @@ function Batch({ data, line, blank }) {
   const costPerMt = finishedQty > 0 ? totalCost / finishedQty : 0;
   const inputKg = batchInputKg(bitumenQty, items);
   const share = (kg) => (inputKg > 0 ? (kg / inputKg) * 100 : 0);
+  const otherBitumenKg = items.filter((it) => materialInfo(it.material).tank === 'bitumen_other').reduce((s, it) => s + it.qty, 0);
   const polymerKg = items.filter((it) => materialInfo(it.material).tank === 'polymer').reduce((s, it) => s + it.qty, 0);
 
   const save = (isSubmit) => run(async () => {
@@ -137,7 +138,7 @@ function Batch({ data, line, blank }) {
     }
     const [startTime = '', endTime = ''] = form.time.split(/[-–]/).map((s) => s.trim());
     const saved = await post('/batches', {
-      isSubmit, draftId: draft?.id ?? null, line, grade: form.grade, outputTankId: Number(form.outputTankId), bitumenTankId: Number(form.bitumenTankId),
+      isSubmit, draftId: draft?.id ?? null, draftEdits: draft?.edits, line, grade: form.grade, outputTankId: Number(form.outputTankId), bitumenTankId: Number(form.bitumenTankId),
       bitumenQty, bitumenTemp: num(form.bitumenTemp), soapPh: soap ? num(form.soapPh) : 0, blendTemp: soap ? 0 : num(form.blendTemp), mixTime: soap ? 0 : num(form.mixTime),
       containers: form.containers.map(({ capacityKg, count }) => ({ capacityKg, count })), startTime, endTime, remarks: form.remarks.trim(), totalCost, costPerMt, bitumenLotNo: bitumenLot.lotNo, bitumenRate: bitumenLot.rate, bitumenCost,
       items: used.map(({ material, lotNo, qty, unit, rate, cost }) => ({ material, lotNo, qty, unit, rate, cost }))
@@ -160,9 +161,9 @@ function Batch({ data, line, blank }) {
             <h3 className="section-title">1. Batch details</h3>
             <div className="form-grid-3">
               <Field label="Batch no. (auto)"><input type="text" id="b-no" value={draft ? draft.batch_no : nextBatchNo} readOnly /></Field>
-              <Field label={setup.gradeLabel}><select id="b-grade" required {...bind('grade')}><option value="">Select grade</option>{grades.map((g) => <option key={g}>{g}</option>)}</select></Field>
+              <Field label={setup.gradeLabel}><PickList kind="product" id="b-grade" required blank="Select grade" value={form.grade} options={grades.map((g) => [g, g])} preset={{ line }} nameOf={(f) => cleanName(f.grade)} refresh={refresh} onPick={(grade) => setForm({ ...form, grade })} /></Field>
               <Field label="Output tank">
-                <select id="b-out-tank" required {...bind('outputTankId')}>{tanks.filter((t) => t.category === output).map((t) => <option key={t.id} value={t.id}>{t.name} ({Math.round((t.current_mt / t.capacity_mt) * 100)}%)</option>)}</select>
+                <PickList kind="tank" id="b-out-tank" required value={form.outputTankId} options={tanks.filter((t) => t.category === output).map((t) => [t.id, `${t.name} (${Math.round((t.current_mt / t.capacity_mt) * 100)}%)`])} preset={{ category: output }} refresh={refresh} onPick={(outputTankId) => setForm({ ...form, outputTankId })} />
               </Field>
             </div>
           </div>
@@ -171,17 +172,17 @@ function Batch({ data, line, blank }) {
             <h3 className="section-title">2. Raw material used</h3>
             <div className="form-grid-3">
               <Field label="Bitumen source tank">
-                <select id="b-bit-tank" required {...bind('bitumenTankId')}>{tanks.filter((t) => t.category === 'bitumen').map((t) => <option key={t.id} value={t.id}>{t.name} ({formatNum(t.current_mt, 1)} MT)</option>)}</select>
+                <PickList kind="tank" id="b-bit-tank" required value={form.bitumenTankId} options={tanks.filter((t) => t.category === 'bitumen').map((t) => [t.id, `${t.name} (${formatNum(t.current_mt, 1)} MT)`])} preset={{ category: 'bitumen' }} refresh={refresh} onPick={(bitumenTankId) => setForm({ ...form, bitumenTankId })} />
               </Field>
               <Field label="Bitumen qty (MT)"><input type="number" step="0.01" min="0" id="b-bit-qty" placeholder="0.00" required {...bind('bitumenQty')} /></Field>
-              <Field label="Bitumen temp (°C)"><input type="number" step="1" id="b-bit-temp" {...bind('bitumenTemp')} /></Field>
+              <Field label="Bitumen temp (°C)"><input type="number" step="1" id="b-bit-temp" required placeholder={`Usually ${setup.bitumenTemp}`} {...bind('bitumenTemp')} /></Field>
             </div>
             {soap ? (
-              <div className="form-grid-3" style={gap}><Field label="Soap solution pH"><input type="number" step="0.1" id="b-soap-ph" {...bind('soapPh')} /></Field></div>
+              <div className="form-grid-3" style={gap}><Field label="Soap solution pH"><input type="number" step="0.1" id="b-soap-ph" required placeholder="Usually 2.4" {...bind('soapPh')} /></Field></div>
             ) : (
               <div className="form-grid-2" style={gap}>
-                <Field label="Blending temp (°C)"><input type="number" step="1" id="b-blend-temp" {...bind('blendTemp')} /></Field>
-                <Field label="Mixing time (min)"><input type="number" step="1" id="b-mix-time" {...bind('mixTime')} /></Field>
+                <Field label="Blending temp (°C)"><input type="number" step="1" id="b-blend-temp" required placeholder="Usually 180" {...bind('blendTemp')} /></Field>
+                <Field label="Mixing time (min)"><input type="number" step="1" id="b-mix-time" required placeholder="Usually 90" {...bind('mixTime')} /></Field>
               </div>
             )}
           </div>
@@ -195,17 +196,17 @@ function Batch({ data, line, blank }) {
                   {items.map((it) => (
                     <tr key={it.id}>
                       <td>
-                        <select className="inp-mat" aria-label="Material" style={tall} value={it.material} onChange={(e) => setRow(it.id, { material: e.target.value })}>
-                          <option value="">Choose material</option>
-                          {/* Older drafts may hold a name that is not in the list: keep it visible so it can be corrected. */}
-                          {it.material && !additives().some((m) => m.name === it.material) && <option>{it.material}</option>}
-                          {additives().map((m) => <option key={m.name}>{m.name}</option>)}
-                        </select>
+                        {/* Older drafts may hold a name that is not in the list: keep it visible so it can be corrected. */}
+                        <PickList
+                          kind="material" className="inp-mat" aria-label="Material" style={tall} blank="Choose material" value={it.material}
+                          options={[...new Set([it.material, ...additives().map((m) => m.name)])].filter(Boolean).map((name) => [name, name])}
+                          nameOf={(f) => cleanName(f.name)} refresh={refresh} onPick={(material) => setRow(it.id, { material })}
+                        />
                       </td>
                       <td><input type="number" step="0.01" min="0" className="inp-qty" aria-label="Quantity" style={tall} value={it.typed} onChange={(e) => setRow(it.id, { qty: e.target.value })} /></td>
                       <td className="inp-unit">{it.unit}</td>
                       <td><code className="inp-lot">{it.lotNo}</code></td>
-                      <td className="inp-rate">{rateText(it.rate)}</td>
+                      <td className="inp-rate">{formatRate(it.rate)}</td>
                       <td className="inp-cost">{formatINR(it.cost)}</td>
                     </tr>
                   ))}
@@ -214,7 +215,7 @@ function Batch({ data, line, blank }) {
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, flexWrap: 'wrap', gap: 8 }}>
               <button type="button" className="btn btn-outline btn-sm" id="add-chem-btn" onClick={() => setForm({ ...form, rows: [...form.rows, { id: form.rows.length, material: '', qty: '0' }] })}>+ Add {setup.addLabel}</button>
-              <span className="page-subtitle" id="auto-pct-label">{soap ? `Bitumen % in emulsion: ${share(bitumenQty * 1000).toFixed(1)}%` : `Polymer % in ${name}: ${share(polymerKg).toFixed(2)}%`}</span>
+              <span className="page-subtitle" id="auto-pct-label">{soap ? `Bitumen % in emulsion: ${share(bitumenQty * 1000 + otherBitumenKg).toFixed(1)}%` : `Polymer % in ${name}: ${share(polymerKg).toFixed(2)}%`}</span>
             </div>
             {fuels.length > 0 && <p className="field-hint" id="fuel-note">Diesel is fuel: it counts in the cost, not in the weight or the yield.</p>}
           </div>

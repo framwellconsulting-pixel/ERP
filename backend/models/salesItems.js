@@ -25,14 +25,13 @@ export const goodsOf = (items) => items.filter((it) => isProduct(it.productId));
 // The product lines of any sales document: quantities to the kilogram, rates to the paisa.
 // charges: HCl and water are allowed. Only invoices have them.
 export function cleanDocItems(items, { charges = false } = {}) {
-  const clean = (items || []).filter((it) => it.productId && Number(it.qty) !== 0)
-    .map((it) => ({ productId: Number(it.productId), qty: round3(it.qty), rate: round2(it.rate) }));
-  if (!clean.length) throw new Error('Add at least one product line with a quantity.');
+  const clean = (items || []).filter((it) => it.productId).map((it) => ({ productId: Number(it.productId), qty: round3(it.qty), rate: round2(it.rate) }));
+  if (!clean.some((it) => it.qty !== 0)) throw new Error('Add at least one product line with a quantity.');
   clean.forEach((it) => {
     const product = row('SELECT grade, tank_category FROM products WHERE id = ?', [it.productId]);
     if (!product) throw new Error('A line has an unknown product.');
     if (product.tank_category === CHARGE && !charges) throw new Error(`${product.grade} can only be billed on an invoice.`);
-    if (!(it.qty > 0)) throw new Error(`Enter a quantity above 0 for ${product.grade}.`);
+    if (!(it.qty > 0)) throw new Error(`Enter a quantity above 0 for ${product.grade}, or remove the line.`);
     if (!(it.rate > 0)) throw new Error(`Enter a rate above ₹ 0 for ${product.grade}.`);
     checkNumber(it.qty, `The quantity of ${product.grade}`, product.tank_category === CHARGE ? MAX.otherQty : MAX.goodsMt);
     checkNumber(it.rate, `The rate of ${product.grade}`, MAX.rate);

@@ -2,7 +2,7 @@
 import { Suspense, lazy } from 'react';
 import { tankText } from '../../../shared/plant.js';
 import { useApi } from '../api.js';
-import { containersText, formatDate, formatINR, formatMt, formatNum, today } from '../format.js';
+import { containersText, formatDate, formatINR, formatRate, formatMt, formatNum, today } from '../format.js';
 import { seesCosts, useSession } from '../session.js';
 import { Badge, Modal, Progress, percentOf } from '../ui.jsx';
 import { EditEntry } from './corrections.jsx';
@@ -11,11 +11,23 @@ const BATCH_TONES = { Done: 'success', 'In progress': 'primary', 'QC fail': 'dan
 export const BatchStatus = ({ status }) => <Badge tone={BATCH_TONES[status]}>{status}</Badge>;
 
 export const sumOutput = (batches) => batches.reduce((s, b) => s + (b.finished_qty_mt || 0), 0);
-export const bitumenStock = (tanks) => tanks.filter((t) => t.category === 'bitumen').reduce((s, t) => s + t.current_mt, 0);
-export function daysOfCover({ tanks, metrics }) {
-  const perDay = metrics.length ? metrics.reduce((s, m) => s + m.bitumen_consumed_mt, 0) / metrics.length : 0;
-  return perDay > 0 ? Math.round(bitumenStock(tanks) / perDay) : 0;
+export const bitumenStock = (tanks) => tanks.filter((t) => ['bitumen', 'bitumen_other'].includes(t.category)).reduce((s, t) => s + t.current_mt, 0);
+/** How long the bitumen lasts, at the use of the last 30 days, or since the first batch in a plant that started later. */
+export function coverText({ tanks, metrics, batches }) {
+  const first = batches.at(-1)?.created_at.slice(0, 10) || '';
+  const days = metrics.filter((m) => m.metric_date >= first);
+  const perDay = days.reduce((s, m) => s + m.bitumen_consumed_mt, 0) / (days.length || 1);
+  return perDay > 0 ? `≈ ${Math.round(bitumenStock(tanks) / perDay)} days of production` : 'no use in the last 30 days';
 }
+// Averages by weight: a small trial batch counts for little.
+export const averageCost = (batches) => sumOutput(batches) && batches.reduce((s, b) => s + b.cost_per_mt * (b.finished_qty_mt || 0), 0) / sumOutput(batches);
+export function averageYield(batches) {
+  const list = batches.filter((b) => b.yield_pct > 0);
+  const input = list.reduce((s, b) => s + b.finished_qty_mt / b.yield_pct, 0);
+  return input > 0 ? sumOutput(list) / input : 0;
+}
+/** Past its date, and something has still not arrived. Goods that wait for QC are here. */
+export const isLatePo = (po) => Boolean(po.expected_date) && po.expected_date < today() && po.items.some((it) => it.pending_qty > it.under_qc_qty);
 /** A draft started today is a batch the line is running now. */
 export const runningDraft = (drafts, line) => drafts.find((b) => b.line === line && b.created_at.slice(0, 10) === today());
 
@@ -101,7 +113,7 @@ export function BatchModal({ id, onClose }) {
                 <td>{m.material}</td>
                 <td><code>{m.lot_no || '—'}</code></td>
                 <td>{formatNum(m.qty, 2)} {m.unit}</td>
-                {costs && <><td>{formatINR(m.rate)}</td><td>{formatINR(m.cost)}</td><td>{batch.total_raw_cost > 0 ? ((m.cost / batch.total_raw_cost) * 100).toFixed(1) : '0.0'}%</td></>}
+                {costs && <><td>{formatRate(m.rate)}</td><td>{formatINR(m.cost)}</td><td>{batch.total_raw_cost > 0 ? ((m.cost / batch.total_raw_cost) * 100).toFixed(1) : '0.0'}%</td></>}
               </tr>
             ))}
             {!materials.length && <tr><td colSpan={6}>No material breakdown recorded.</td></tr>}

@@ -12,8 +12,8 @@ export function getBatchContext(asked, draftId) {
   const line = String(asked);
   const tanks = rows('SELECT * FROM tanks ORDER BY id');
   // Every open draft, then the last five submitted batches.
-  const recentEntries = rows("SELECT * FROM production_batches WHERE line = ? AND status = 'Draft' ORDER BY id DESC", [line])
-    .concat(rows("SELECT * FROM production_batches WHERE line = ? AND status != 'Draft' ORDER BY id DESC LIMIT 5", [line]));
+  const recentEntries = rows("SELECT id, batch_no, grade, status, reopened_by FROM production_batches WHERE line = ? AND status = 'Draft' ORDER BY id DESC", [line])
+    .concat(rows("SELECT id, batch_no, grade, status, reopened_by FROM production_batches WHERE line = ? AND status != 'Draft' ORDER BY id DESC LIMIT 5", [line]));
   const fifoRates = {};
   MATERIALS.forEach((m) => { fifoRates[m.name] = m.purchasable ? oldestLot(m.name) : { lot_no: '—', landed_rate: m.defaultRate }; });
   const bitumenTankLots = {};
@@ -122,11 +122,14 @@ export function saveBatch(sent) {
       draft = row('SELECT * FROM production_batches WHERE id = ? AND status = ?', [draftId, 'Draft']);
       if (!draft) throw new Error('This draft has already been submitted. Open the page again to start a new batch.');
       checkMayFinish(draft, draft.batch_no, payload.role);
+      if (payload.draftEdits !== undefined && Number(payload.draftEdits) !== draft.edits) {
+        throw new Error(`${draft.batch_no} was changed by someone else since you opened it. Open it again to see the new figures.`);
+      }
       // The operator who started the batch stays on it, whoever submits it. It counts on the day it is submitted; a corrected batch keeps its day.
       run(
         `UPDATE production_batches SET line=?, grade=?, output_tank_id=?, bitumen_tank_id=?, bitumen_qty_mt=?,
           bitumen_temp_c=?, soap_ph=?, blending_temp_c=?, mixing_time_min=?, finished_qty_mt=?, start_time=?,
-          end_time=?, qc_status=?, total_raw_cost=?, cost_per_mt=?, yield_pct=?, remarks=?, status=?,
+          end_time=?, qc_status=?, total_raw_cost=?, cost_per_mt=?, yield_pct=?, remarks=?, status=?, edits = edits + 1,
           created_at = CASE WHEN ? THEN ? ELSE created_at END
           WHERE id=?`,
         [

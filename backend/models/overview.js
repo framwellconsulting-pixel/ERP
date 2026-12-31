@@ -1,7 +1,7 @@
 // Figures for the Overview page, the dashboard widgets and the Inventory page.
 import { rows, row } from '../storage/db.js';
-import { dateOffset, MATERIALS, ownQty, round2 } from './common.js';
-import { availableStock, qcReservedMt } from './stock.js';
+import { dateOffset, MATERIALS, ownQty, round2, round3 } from './common.js';
+import { availableStock, qcReservedMt, otherBitumenMt } from './stock.js';
 import { beingCorrected } from './corrections.js';
 import { getPurchaseOrders } from './purchaseOrders.js';
 import { getSalesContext, salesSummary } from './sales.js';
@@ -18,7 +18,8 @@ export function getDashboardData(range) {
         "SELECT COALESCE(SUM(qty), 0) AS total_kg FROM batch_materials WHERE batch_id = ? AND unit = 'kg'",
         [batch.id]
       );
-      return { ...batch, additives_kg: additives.total_kg };
+      const other = otherBitumenMt(batch.id);
+      return { ...batch, bitumen_qty_mt: round3((batch.bitumen_qty_mt || 0) + other), additives_kg: round3(additives.total_kg - other * 1000) };
     });
 
   const dayCount = range === 'today' ? 1 : range === '7days' ? 7 : 30;
@@ -133,7 +134,7 @@ export function getWidgetData() {
     purchases: {
       openPos,
       openPoValue: round2(openPos.reduce((s, po) => s + po.open_value, 0)),
-      dueThisWeek: openPos.filter((po) => po.expected_date && po.expected_date <= dateOffset(7)).length,
+      dueThisWeek: openPos.filter((po) => po.expected_date && po.expected_date >= today && po.expected_date <= dateOffset(7)).length,
       spendByMaterial: Object.entries(spendByMaterial).map(([label, value]) => ({ label, value: round2(value) })).sort((a, b) => b.value - a.value),
       recentReceipts: rows(`SELECT ${RECEIPT_COLUMNS}, s.name AS supplier_name FROM goods_receipts g LEFT JOIN suppliers s ON s.id = g.supplier_id ORDER BY g.id DESC LIMIT 6`)
     }

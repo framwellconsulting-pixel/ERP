@@ -181,8 +181,9 @@ test('a customer can be edited; saved documents, and who owes the money, stay as
 test('a credit note has the same kind of GST as its invoice, also after the customer moved', async () => {
   const { DB } = await initializedEnv();
   const credit = (cnNo) => taxOf(DB.getSalesContext().creditNotes.find((n) => n.cn_no === cnNo));
-  const home = invoice(DB, { issue: true }).invoiceId; // customer 1 is in Uttar Pradesh
-  const away = invoice(DB, { issue: true, billTo: SURAT }).invoiceId;
+  const two = [{ ...items[0], qty: 2 }];
+  const home = invoice(DB, { issue: true, items: two }).invoiceId; // customer 1 is in Uttar Pradesh
+  const away = invoice(DB, { issue: true, items: two, billTo: SURAT }).invoiceId;
   edit(DB, 1, { ...SURAT, name: 'Deccan Gujarat' });
   for (const [invoiceId, tax] of [[home, INTRA], [away, INTER]]) {
     assert.deepEqual(credit(DB.saveCreditNote({ customerId: 1, invoiceId, amount: 10000, reason: 'Rate' }).cnNo), tax);

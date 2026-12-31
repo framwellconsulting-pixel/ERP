@@ -203,49 +203,24 @@ test('receipt → QC with a report → stock, with the names taken from the logi
   assert.equal(fs.readdirSync(filesDir).length, 1);
 });
 
-test('the gate never gets a price, and the server works out the cost of its receipts', async () => {
-  const [{ poId }] = (await accountant('POST', '/purchase-orders', { lines: [{ supplierId: 5, material: 'Latex', qty: 500, rate: 187.5 }] })).data;
-  const poItemId = (await accountant('GET', '/purchase-orders')).data.orders.find((o) => o.id === poId).items[0].id;
-  const costly = await accountant('POST', '/receipts', receipt({ isConfirm: false, rate: 199, freight: 300, tax: 50 }));
-  const form = (await gate('GET', `/receipts/form?draftId=${costly.data.grnId}`)).data;
-  assert.ok(form.openPoItems.some((i) => i.id === poItemId && i.qty === 500) && form.recentReceipts.length && form.draft.id === costly.data.grnId, 'the rest is there');
-  const keys = [];
-  JSON.stringify(form, (key, value) => { keys.push(key); return value; });
-  assert.deepEqual(keys.filter((k) => /rate|cost|freight|tax|landed|amount|total|price/i.test(k)), []);
+test('the gate enters the cost of a receipt, also for a material never bought before, and nothing else with prices', async () => {
+  const name = 'Gate Test Resin';
+  const added = await manager('POST', '/materials', { name, unit: 'kg', tank: 'chemical' });
+  assert.equal(added.status, 200, added.data.error);
+  const form = (await gate('GET', '/receipts/form')).data;
+  assert.ok(form.purchaseRates.Bitumen > 0 && !form.purchaseRates[name], 'a rate is suggested where there is one');
+  assert.equal(form.costReceipts, undefined, 'the cost of a confirmed receipt is corrected by others');
 
-  // What the database holds after the gate saved: rate, freight, tax, landed rate.
-  const lies = { rate: 1, freight: 999, tax: 999, atGate: false };
-  const gateSaves = async (over) => {
-    const reply = await gate('POST', '/receipts', receipt({ ...lies, ...over }));
-    assert.equal(reply.status, 200, reply.data.error);
-    const [g] = rows('SELECT * FROM goods_receipts WHERE id = ?', [reply.data.grnId]);
-    const [lot] = rows('SELECT * FROM raw_material_lots WHERE lot_no = ?', [reply.data.lotNo]);
-    if (over.isConfirm !== false) assert.equal(lot.landed_rate, g.landed_cost_per_unit);
-    return { id: g.id, costs: [g.rate, g.freight, g.non_claimable_tax, g.landed_cost_per_unit] };
-  };
-  assert.deepEqual((await gateSaves({ poItemId })).costs, [187.5, 0, 0, 187.5], 'the rate of the PO line');
-  assert.deepEqual((await gateSaves({ draftId: costly.data.grnId })).costs, [199, 300, 50, 202.5], 'costs entered on the draft stay');
-
-  // Without a PO: the last rate of that supplier, else the last rate of the material.
-  const passed = async (over) => {
-    const r = await accountant('POST', '/receipts', receipt(over));
-    assert.equal((await qc('POST', `/qc/${r.data.qcRequestId}/decision`, decision())).status, 200);
-  };
-  await passed({ supplierId: 4, rate: 171 });
-  await passed({ supplierId: 5, rate: 183 });
-  assert.equal((await gateSaves({ supplierId: 4 })).costs[0], 171);
-  assert.equal((await gateSaves({ supplierId: 1 })).costs[0], 183);
-
-  // The gate's own draft has no rate until it is confirmed.
-  const own = await gateSaves({ isConfirm: false });
-  assert.deepEqual(own.costs, [0, 0, 0, 0]);
-  assert.deepEqual((await gateSaves({ draftId: own.id, poItemId })).costs, [187.5, 0, 0, 187.5]);
-
-  // Costs entered on a draft do not carry over to another material, supplier or PO line.
-  for (const [entered, change, rate] of [[{ material: 'Acid' }, {}, 183], [{}, { supplierId: 4 }, 171], [{}, { poItemId }, 187.5]]) {
-    const draft = await accountant('POST', '/receipts', receipt({ isConfirm: false, rate: 199, freight: 300, ...entered }));
-    assert.deepEqual((await gateSaves({ ...change, draftId: draft.data.grnId })).costs, [rate, 0, 0, rate]);
-  }
+  const without = await gate('POST', '/receipts', receipt({ material: name, rate: 0 }));
+  assert.equal(without.status, 400);
+  assert.match(without.data.error, /Enter the rate/);
+  const done = await gate('POST', '/receipts', receipt({ material: name, rate: 60, freight: 100, tax: 0 }));
+  assert.equal(done.status, 200, done.data.error);
+  const [g] = rows('SELECT * FROM goods_receipts WHERE id = ?', [done.data.grnId]);
+  assert.deepEqual([g.rate, g.freight], [60, 100], 'what the gate entered counts');
+  assert.ok(g.landed_cost_per_unit > 60);
+  assert.equal((await gate('POST', `/receipts/${g.id}/costs`, { rate: 1 })).status, 403);
+  assert.equal((await gate('GET', '/purchase-orders')).status, 403);
 });
 
 test('the Operator keeps the prices on the Purchases pages, but cannot correct a confirmed cost', async () => {
@@ -281,10 +256,10 @@ test('an entry taken back from QC: only the Manager and the Owner finish it, wha
   ];
   refused.forEach((r) => assert.ok(r.status === 400 && /is being corrected by/.test(r.data.error), r.data.error));
 
-  // Everyone sees that it is being corrected; still nobody gets a price who may not.
+  // Everyone sees that it is being corrected; QC still gets no price.
   assert.ok((await operator('GET', '/batches/form?line=Line%202')).data.recentEntries.find((b) => b.id === batch.batchId).reopened_by);
   const form = (await gate('GET', `/receipts/form?draftId=${grn.grnId}`)).data;
-  assert.ok(form.draft.reopened_by && !('rate' in form.draft));
+  assert.ok(form.draft.reopened_by);
   assert.doesNotMatch(JSON.stringify((await qc('GET', '/qc')).data.correcting), COSTS);
   assert.equal((await operator('GET', '/overview')).data.correcting.production[0].no, batch.batchNo);
 

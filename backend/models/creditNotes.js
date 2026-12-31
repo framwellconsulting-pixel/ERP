@@ -35,6 +35,7 @@ export function saveCreditNote(payload) {
       const inv = row('SELECT * FROM invoices WHERE id = ? AND customer_id = ?', [Number(payload.invoiceId), customer.id]);
       if (!inv) throw new Error('The referenced invoice does not belong to this customer.');
       if (inv.status === 'Draft') throw new Error(`${inv.invoice_no} is still a draft. Correct it before issuing it instead.`);
+      if ((payload.date || dateOffset(0)) < inv.invoice_date) throw new Error(`The credit note date cannot be before the date of ${inv.invoice_no}.`);
       const credited = row('SELECT COALESCE(SUM(subtotal), 0) AS s FROM credit_notes WHERE invoice_id = ?', [inv.id]).s;
       const left = round2(inv.subtotal - credited);
       if (amount > left) throw new Error(`Only ₹ ${left.toLocaleString('en-IN')} before GST of ${inv.invoice_no} can still be credited.`);

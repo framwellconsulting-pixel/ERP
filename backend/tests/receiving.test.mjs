@@ -37,12 +37,12 @@ test('a receipt goes into the tank with the most free space, less what waits for
   const { id, free, reserved } = DB.getGrnContext().receivingTanks.Bitumen;
   assert.deepEqual([id, Math.round(free), Math.round(reserved)], [2, 14, 10]);
 
-  // Every other material has its own kind of tank, also for an order and at the gate.
+  // Every other material has its own kind of tank, also for an order.
   const { receivingTanks } = DB.getGrnContext();
   assert.deepEqual(Object.values(receivingTanks).map((t) => t.category), ['bitumen', 'chemical', 'chemical', 'chemical', 'polymer', 'chemical', 'chemical', 'diesel']);
   const [{ poId }] = DB.createPurchaseOrders([{ material: 'Polymer', qty: 100, rate: 245, supplierId: 3 }], {});
   const poItemId = DB.getOpenPoItems().find((i) => i.po_id === poId).id;
-  const { grnId } = receipt(DB, { material: 'Polymer', supplierId: 3, poItemId, grossKg: 12500, atGate: true });
+  const { grnId } = receipt(DB, { material: 'Polymer', supplierId: 3, poItemId, grossKg: 12500 });
   assert.equal(saved(grnId).tank_id, receivingTanks.Polymer.id);
 });
 

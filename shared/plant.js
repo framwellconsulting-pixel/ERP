@@ -91,7 +91,7 @@ export const ROLE_NAMES = {
 };
 export const MANAGERS = ['Manager', 'Owner'];
 export const COST_ROLES = ['Accountant', ...MANAGERS]; // see all costs and the sales figures
-export const PURCHASE_ROLES = ['Operator', ...COST_ROLES]; // work with purchases, and see the prices there
+export const PURCHASE_ROLES = ['Operator', ...COST_ROLES]; // work with all of purchases; the gate has only the goods receipt
 
 // The raw materials of the sample plant.
 const SAMPLE_MATERIALS = [

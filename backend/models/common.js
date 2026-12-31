@@ -36,8 +36,8 @@ export function nextDocNo(table, col, prefix, base, pad = 6, start = 0) {
 export const yearly = (series) => `${series}-${dateOffset(0).slice(0, 4)}-`;
 
 // PSBPL/26-27/: a series that starts again on 1 April, the way the plant numbers its invoices.
-export function financialYearly(series) {
-  const [year, month] = dateOffset(0).split('-').map(Number);
+export function financialYearly(series, date = dateOffset(0)) {
+  const [year, month] = date.split('-').map(Number);
   const start = month >= 4 ? year : year - 1;
   return `${series}/${start % 100}-${String((start + 1) % 100).padStart(2, '0')}/`;
 }
@@ -74,3 +74,7 @@ export function fieldText(value, what, max = Infinity) {
   if (text.length > max) throw new Error(`${what} can have at most ${max} characters.`);
   return text;
 }
+
+/** Is this value in one of these columns? uses: [[table, column], …]. What an entry uses cannot be deleted. */
+export const isInUse = (uses, value) => uses.some(([table, column]) => row(`SELECT 1 AS x FROM ${table} WHERE ${column} = ? COLLATE NOCASE LIMIT 1`, [value]));
+export const refuseInUse = (name) => { throw new Error(`${name} is used in entries already saved, so it cannot be deleted. You can rename it with Edit.`); };

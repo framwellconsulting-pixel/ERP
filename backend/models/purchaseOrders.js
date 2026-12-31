@@ -30,7 +30,7 @@ export function getOpenPoItems(keepId = null) {
 }
 
 function insertPurchaseOrder({ supplierId, items, expectedDate, notes, source, status, createdAt, receivedQty }) {
-  const clean = (items || []).filter((it) => Number(it.qty) !== 0).map((it) => {
+  const clean = (items || []).map((it) => {
     const material = MATERIALS.find((m) => m.purchasable && m.name === it.material);
     if (!material) throw new Error('Choose the material on every line from the list.');
     return {
@@ -66,14 +66,14 @@ export function createPurchaseOrders(lines, sentMeta) {
   const meta = sentMeta || {};
   return transaction(() => {
     const bySupplier = {};
-    (lines || []).filter((l) => Number(l.qty) !== 0).forEach((l) => {
+    if (!(lines || []).some((l) => Number(l.qty) !== 0)) throw new Error('There is nothing to order: every line has a zero quantity.');
+    lines.forEach((l) => {
       const sid = Number(l.supplierId);
       bySupplier[sid] = bySupplier[sid] || [];
       bySupplier[sid].push(l);
     });
     const created = Object.entries(bySupplier).map(([supplierId, items]) =>
       insertPurchaseOrder({ supplierId, items, expectedDate: meta.expectedDate, notes: meta.notes, source: fieldText(meta.source, 'The source', 40) || 'Manual' }));
-    if (!created.length) throw new Error('There is nothing to order: every line has a zero quantity.');
     return created;
   });
 }

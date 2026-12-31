@@ -89,7 +89,7 @@ const checks = {
     await p.mouse('#supplier-form [type=submit]', 2);
     await saved(p, 'Setup supplier saved.');
     await p.click('#add-material');
-    await p.fill('#material-name', 'Setup material');
+    await p.fill('#material-name', 'Setup material'); await p.fill('#material-tank', 'chemical');
     await p.mouse('#material-form [type=submit]', 2);
     await saved(p, 'Setup material saved.');
     const { tanks, products } = await boss.api('/plant-setup');
@@ -101,6 +101,91 @@ const checks = {
     await operator.go('/purchases/receipts');
     assert.ok(await operator.ev(`document.querySelector('#g-mat').innerText.includes('Setup material') && document.querySelector('#g-sup').innerText.includes('Setup supplier')`));
     noErrors(p);
+  },
+
+  async 'Plant setup: edit and delete in every list, and what an entry uses stays'() {
+    const p = await b.login('Manager');
+    await p.go('/setup');
+    for (const [kind, fields] of Object.entries({
+      tank: [['#tank-type', 'polymer'], ['#tank-capacity', 5], ['#tank-low', 0]], product: [['#product-line', 'Line 2'], ['#product-grade', 'Gone grade']], material: [['#material-tank', 'polymer']], supplier: []
+    })) {
+      await p.click(`#add-${kind}`);
+      for (const [sel, v] of [[`#${kind}-name`, `Gone ${kind}`], ...fields]) await p.fill(sel, v);
+      await p.click(`#${kind}-form [type=submit]`);
+      await p.until(`document.querySelector('[aria-label="Edit Gone ${kind}"]')`);
+      await p.click(`[aria-label="Edit Gone ${kind}"]`);
+      await p.fill(`#${kind}-name`, `Renamed ${kind}`);
+      await p.click(`#${kind}-form [type=submit]`);
+      await p.until(`document.querySelector('[aria-label="Delete Renamed ${kind}"]')`);
+      await p.click(`[aria-label="Delete Renamed ${kind}"]`);
+      if (kind === 'tank') await shot(p, 'setup delete');
+      await p.mouse(`${MODAL} .btn-danger`, 2);
+      await saved(p, `Renamed ${kind} deleted.`);
+      await p.until(`!document.querySelector('[aria-label="Delete Renamed ${kind}"]')`);
+    }
+    await p.click('#setup-suppliers [aria-label^="Delete"]');
+    await p.click(`${MODAL} .btn-danger`);
+    await p.until(has('used in entries already saved'));
+    noErrors(p);
+  },
+
+  async 'A name missing from a dropdown is added there, and what was typed stays'() {
+    const p = await b.login('Manager');
+    const pick = async (sel, ready) => { await p.fill(sel, '+new'); await p.until(`document.querySelector('${ready}')`); };
+    const chosen = (sel) => p.ev(`{ const s = document.querySelector('${sel}'); s.options[s.selectedIndex].text; }`);
+    await p.go('/production?line=Line+2');
+    await p.fill('#b-bit-qty', 3.21);
+    await p.fill('#b-remarks', 'typed first');
+    await pick('#b-grade', '#product-form');
+    await p.fill('#product-name', 'Dropdown product');
+    await p.fill('#product-grade', 'Dropdown  grade');
+    await p.click('#product-form [type=submit]');
+    await p.until(NO_MODAL);
+    await pick('#b-out-tank', '#tank-form');
+    for (const [sel, v] of [['#tank-name', 'Dropdown tank'], ['#tank-capacity', 30], ['#tank-low', 0]]) await p.fill(sel, v);
+    await p.click('#tank-form [type=submit]');
+    await p.until(NO_MODAL);
+    await pick('.inp-mat', '#material-form');
+    await p.fill('#material-name', 'Dropdown material'); await p.fill('#material-tank', 'chemical');
+    await shot(p, 'dropdown add');
+    await p.click('#material-form [type=submit]');
+    await p.until(NO_MODAL);
+    assert.deepEqual([await chosen('#b-grade'), await chosen('#b-out-tank'), await chosen('.inp-mat')], ['Dropdown grade', 'Dropdown tank (0%)', 'Dropdown material']);
+    assert.deepEqual([await p.ev(`document.querySelector('#b-bit-qty').value`), await p.ev(`document.querySelector('#b-remarks').value`)], ['3.21', 'typed first']);
+    assert.equal((await batchesOf('typed first')).length, 0, 'the batch itself was not sent');
+    await p.go('/purchases/receipts');
+    await p.fill('#g-challan', 'KEEP');
+    await pick('#g-sup', '#supplier-form');
+    await p.fill('#supplier-name', 'Dropdown supplier');
+    await p.click('#supplier-form [type=submit]');
+    await p.until(NO_MODAL);
+    assert.deepEqual([await chosen('#g-sup'), await p.ev(`document.querySelector('#g-challan').value`)], ['Dropdown supplier', 'KEEP']);
+    await p.go('/purchases/bom/new');
+    await pick('.bc-mat', '#material-form');
+    await p.fill('#material-name', 'Dropdown part'); await p.fill('#material-tank', 'chemical');
+    await p.click('#material-form [type=submit]');
+    await p.until(NO_MODAL);
+    assert.equal(await chosen('.bc-mat'), 'Dropdown part');
+    await p.go('/sales/challans/new');
+    await pick('.dl-prod', '#product-form');
+    for (const [sel, v] of [['#product-line', 'Line 1'], ['#product-name', 'Dropdown sale'], ['#product-grade', 'Sale grade'], ['#product-rate', 4321]]) await p.fill(sel, v);
+    await p.click('#product-form [type=submit]');
+    await p.until(NO_MODAL);
+    assert.deepEqual([await chosen('.dl-prod'), await p.ev(`document.querySelector('.dl-rate').value`)], ['Dropdown sale', '4321']);
+    // On top of another window, which stays open.
+    await p.go('/purchases/orders');
+    await p.click('#po-new-btn');
+    await p.fill('.po-qty', 7);
+    await pick('.po-mat', '#material-form');
+    await p.fill('#material-name', 'Dropdown order'); await p.fill('#material-tank', 'chemical');
+    await p.click('#material-form [type=submit]');
+    await p.until(`!document.querySelector('#material-form')`);
+    assert.deepEqual([await chosen('.po-mat'), await p.ev(`document.querySelector('.po-qty').value`), await p.ev(`document.querySelector('.po-rate').value`)], ['Dropdown order', '7', '0']);
+    const operator = await b.login('Operator');
+    await operator.go('/purchases/receipts');
+    assert.ok(await operator.ev(`{ const o = [...document.querySelector('#g-mat').options].at(-1); o.disabled && /Ask the Manager/.test(o.text); }`));
+    noErrors(p);
+    noErrors(operator);
   },
 
   async 'A line that is not set up: the manager is led to Plant Setup, the operator to the manager'() {
@@ -187,7 +272,7 @@ const checks = {
     }
     assert.equal(await p.ev(`document.querySelectorAll('#g-rate, #receipt-costs').length`), 1, 'enters the cost, but does not correct a confirmed one');
     await p.fill('#g-mat', 'Latex');
-    for (const [sel, v] of [['#g-challan', 'OP-77'], ['#g-vehicle', 'MH-12-1'], ['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
+    for (const [sel, v] of [['#g-sup', 5], ['#g-challan', 'OP-77'], ['#g-vehicle', 'MH-12-1'], ['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
     assert.equal(await p.ev(`document.querySelector('#g-net-mt').value`), '0.125');
     await p.mouse('#g-draft-btn', 2);
     await saved(p, 'saved as draft');
@@ -204,8 +289,7 @@ const checks = {
     await p.go('/production?line=Line+1');
     await p.mouse('#submit-batch-btn');
     assert.equal((await batchesOf('op batch')).length, 0);
-    await p.fill('#b-grade', 'RS');
-    await p.fill('#b-bit-qty', 2);
+    for (const [sel, v] of [['#b-grade', 'RS'], ['#b-bit-temp', 142], ['#b-soap-ph', 2.4], ['#b-bit-qty', 2]]) await p.fill(sel, v);
     await p.fill('.ct-capacity', 500);
     await p.fill('.ct-count', 5);
     await p.fill('#b-remarks', 'op batch');
@@ -234,7 +318,7 @@ const checks = {
     noErrors(p);
   },
 
-  async 'Gatekeeper: only the goods receipt, no prices, one receipt on a double-click; the Accountant corrects its cost'() {
+  async 'Gatekeeper: only the goods receipt, with its cost, one receipt on a double-click; the Accountant corrects its cost'() {
     const [{ poId }] = await boss.api('/purchase-orders', { lines: [{ supplierId: 5, material: 'Latex', qty: 125, rate: 187.5 }] });
     const poItem = (await boss.api('/purchase-orders')).orders.find((o) => o.id === poId).items[0];
     const p = await b.login('Gatekeeper');
@@ -245,12 +329,13 @@ const checks = {
       assert.equal(await at(p), '/purchases/receipts', `${address} is closed to the gate`);
     }
     assert.ok(!/purchase-orders|boms|dashboards|overview/.test(await asked(p)), 'asks for nothing it may not have');
-    const noPrices = async () => {
-      assert.equal(await p.ev(`document.querySelectorAll('.subtabs, #g-rate, #receipt-costs, #reset-db-btn').length`), 0, 'no other tabs and no cost');
-      assert.ok(!/₹|landed|freight|undefined|NaN/i.test(await p.text(MAIN)), 'no prices');
+    const ownForm = async () => {
+      assert.equal(await p.ev(`document.querySelectorAll('.subtabs, #receipt-costs, #reset-db-btn').length`), 0, 'no other tabs, and no correcting of costs');
+      assert.ok(await p.ev(`Boolean(document.querySelector('#g-rate') && document.querySelector('#g-freight') && document.querySelector('#g-tax'))`), 'the cost');
+      assert.ok(!/undefined|NaN/.test(await p.text(MAIN)));
       await noQualitySection(p, MAIN);
     };
-    await noPrices();
+    await ownForm();
     await shot(p, 'gate receipt');
     await p.size(390, 844);
     await p.go('/purchases/receipts');
@@ -259,23 +344,28 @@ const checks = {
     await p.size(1360, 900);
 
     await p.fill('#g-mat', 'Acid');
-    for (const [sel, v] of [['#g-challan', 'GATE-77'], ['#g-vehicle', 'MH-12-1'], ['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
+    for (const [sel, v] of [['#g-sup', 5], ['#g-challan', 'GATE-77'], ['#g-vehicle', 'MH-12-1'], ['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
     await p.mouse('#g-draft-btn', 2);
     await saved(p, 'saved as draft');
     assert.equal(await markDraft(p, 'Acid'), 1, 'one draft');
     await p.mouse('#mine');
     await p.until(`document.querySelector('#g-delete-btn')`);
     assert.equal(await p.ev(`document.querySelector('#g-challan').value`), 'GATE-77');
-    await noPrices();
+    await ownForm();
+    await p.fill('#g-rate', 63.5);
     await p.mouse('#g-confirm-btn', 2);
     await saved(p, 'sent to QC');
     const [own, ...more] = await receiptsOf('GATE-77');
     assert.equal(more.length, 0, 'one receipt');
-    assert.ok(own.landed_cost_per_unit > 0, 'the server filled in the cost');
+    near(own.landed_cost_per_unit, 63.5, 'the rate the gate entered');
 
     await p.fill('#g-po', poItem.id);
-    await noPrices();
-    assert.equal(await p.ev(`document.querySelector('#g-challan-qty').value`), '0.125');
+    assert.equal(await p.ev(`document.querySelector('#g-rate').value`), '187.5', 'filled in from the order');
+    assert.deepEqual(await p.ev(`['#g-challan-qty', '#g-gross', '#g-tare'].map((s) => document.querySelector(s).value)`), ['', '', ''], 'nobody weighed yet');
+    for (const [sel, v] of [['#g-challan-qty', '0.125'], ['#g-gross', 12525], ['#g-tare', 12400]]) await p.fill(sel, v);
+    await p.fill('#g-po', '');
+    await p.fill('#g-po', poItem.id);
+    assert.deepEqual(await p.ev(`['#g-challan-qty', '#g-gross', '#g-tare'].map((s) => document.querySelector(s).value)`), ['0.125', '12525', '12400'], 'choosing the order keeps the weights');
     await p.fill('#g-challan', 'GATE-PO');
     await p.fill('#g-vehicle', 'MH-12-2');
     await p.mouse('#g-confirm-btn');
@@ -399,7 +489,7 @@ const checks = {
     const row = (n, part) => `.container-row:nth-child(${n}) ${part}`;
     assert.deepEqual([await value(), await typed()], ['0.00', '|']);
     assert.ok(await p.ev(`document.querySelector('#b-fin-qty').readOnly`));
-    for (const [sel, v] of [['#b-grade', 'PMB 40'], ['#b-bit-qty', 3], ['#b-remarks', 'web containers']]) await p.fill(sel, v);
+    for (const [sel, v] of [['#b-grade', 'PMB 40'], ['#b-bit-temp', 170], ['#b-blend-temp', 180], ['#b-mix-time', 90], ['#b-bit-qty', 3], ['#b-remarks', 'web containers']]) await p.fill(sel, v);
 
     await p.size(390, 844);
     await p.mouse('[data-size="200"]'); // fills the blank row
@@ -502,12 +592,12 @@ const checks = {
       await saved(p, 'sent to QC');
       assert.equal((await sent()).length, 1, `${address}: the button sends it once`);
     };
-    await drive('/production?line=Line+1', [['#b-grade', 'RS'], ['#b-bit-qty', 1], ['.ct-capacity', 200], ['.ct-count', 4], ['#b-remarks', 'enter batch']], '#batch-form', '#submit-batch-btn',
+    await drive('/production?line=Line+1', [['#b-grade', 'RS'], ['#b-bit-temp', 142], ['#b-soap-ph', 2.4], ['#b-bit-qty', 1], ['.ct-capacity', 200], ['.ct-count', 4], ['#b-remarks', 'enter batch']], '#batch-form', '#submit-batch-btn',
       async () => (await boss.api('/qc')).production.filter((r) => /^enter batch/.test(r.source_remarks)), async () => {
         await p.enter('#b-remarks');
         assert.ok((await p.ev(`document.querySelector('#b-remarks').value`)).includes('\n'), 'Enter in Remarks makes a new line');
       });
-    await drive('/purchases/receipts', [['#g-mat', 'Latex'], ['#g-challan', 'ENTER-1'], ['#g-vehicle', 'V'], ['#g-challan-qty', 0.01], ['#g-gross', 12410], ['#g-tare', 12400]], '#grn-form', '#g-confirm-btn', () => receiptsOf('ENTER-1'));
+    await drive('/purchases/receipts', [['#g-mat', 'Latex'], ['#g-sup', 5], ['#g-challan', 'ENTER-1'], ['#g-vehicle', 'V'], ['#g-challan-qty', 0.01], ['#g-gross', 12410], ['#g-tare', 12400]], '#grn-form', '#g-confirm-btn', () => receiptsOf('ENTER-1'));
     // The fields that must be filled are still checked.
     await p.fill('#g-challan', '');
     await p.mouse('#g-confirm-btn');
@@ -624,9 +714,9 @@ const checks = {
     await p.click('[data-line="Line 3"]');
     await p.until(`document.querySelector('[data-line="Line 3"].active') && document.querySelector('#b-grade')`);
     await p.settled();
-    assert.deepEqual(await p.ev(`[...document.querySelector('#b-grade').options].map((o) => o.text)`), ['Select grade', 'Polymer Bitumen']);
+    assert.deepEqual(await p.ev(`[...document.querySelector('#b-grade').options].map((o) => o.text).filter((x) => x !== 'Setup grade')`), ['Select grade', 'Polymer Bitumen', 'Not here? Ask the Manager to add it']);
     assert.ok(/^Polymer Bitumen storage tank/.test(await p.ev(`document.querySelector('#b-out-tank').selectedOptions[0].text`)));
-    for (const [sel, v] of [['#b-grade', 'Polymer Bitumen'], ['#b-bit-qty', 1], ['.ct-capacity', 180], ['.ct-count', 5], ['#b-remarks', 'line 3 web']]) await p.fill(sel, v);
+    for (const [sel, v] of [['#b-grade', 'Polymer Bitumen'], ['#b-bit-temp', 170], ['#b-blend-temp', 180], ['#b-mix-time', 90], ['#b-bit-qty', 1], ['.ct-capacity', 180], ['.ct-count', 5], ['#b-remarks', 'line 3 web']]) await p.fill(sel, v);
     await p.mouse('#submit-batch-btn', 2);
     await saved(p, 'sent to QC');
     const [r, ...more] = await batchesOf('line 3 web');
@@ -653,6 +743,7 @@ const checks = {
     const orders = async (notes) => (await boss.api('/purchase-orders')).orders.filter((o) => o.notes === notes);
     await p.go('/purchases/orders');
     await p.click('#po-new-btn');
+    await p.fill('#po-supplier', 1);
     await p.fill('.po-qty', 3);
     await p.fill('#po-form input[type=text]', 'web check');
     await p.press('Create purchase order', '#po-form', 2);
@@ -663,6 +754,7 @@ const checks = {
 
     await p.go(`/purchases/receipts?po=${po.items[0].id}`);
     assert.equal(await p.ev(`document.querySelector('#g-remarks').value`), `Against ${po.po_no}`);
+    for (const [sel, v] of [['#g-challan-qty', 3], ['#g-gross', 15000], ['#g-tare', 12000]]) await p.fill(sel, v);
     await p.fill('#g-challan', 'PO-1');
     await p.fill('#g-vehicle', 'MH-1');
     const { receivingTanks } = await boss.api('/receipts/form');
@@ -672,10 +764,11 @@ const checks = {
     await saved(p, 'sent to QC');
     const [receipt] = await receiptsOf('PO-1');
     assert.equal(receipt.po_no, po.po_no);
-    near(receipt.net_mt, 3, 'net weight filled in from the order');
+    near(receipt.net_mt, 3, 'the net weight');
 
     await p.go('/purchases/orders');
     await p.click('#po-new-btn');
+    await p.fill('#po-supplier', 1);
     await p.fill('.po-qty', 1);
     await p.fill('#po-form input[type=text]', 'to cancel');
     await p.press('Create purchase order', '#po-form');
@@ -1009,7 +1102,10 @@ const checks = {
     assert.deepEqual(await p.ev(`['#bill-name', '#bill-state'].map((x) => document.querySelector(x).value)`), ['Kochi office', 'Kerala'], 'starts like the invoice of the goods');
     await p.click('#d-add-line');
     await p.fill('#d-lines tr:nth-child(2) .dl-qty', 4000);
-    await p.fill('#d-lines tr:nth-child(2) .dl-rate', 0.35); // the empty HCl line is left out
+    await p.fill('#d-lines tr:nth-child(2) .dl-rate', 0.35);
+    await p.press('Save & issue invoice', '#doc-form');
+    await p.until(`/or remove the line/.test(document.querySelector('#d-error')?.innerText)`); // the empty HCl line is not dropped silently
+    await p.click('#d-lines tr:nth-child(1) .dl-del');
     await shot(p, 'extra bill for a truck');
     await p.press('Save & issue invoice', '#doc-form', 2);
     await p.until(`document.querySelector('.invoice-sheet')`);
@@ -1067,6 +1163,7 @@ const checks = {
     assert.equal(await p.ev(`document.querySelector('#g-litres').value`), '', 'the weight did not become litres');
     const preview = await p.text('#stock-preview-box');
     assert.ok(/10,000 L/.test(preview) && !/MT/.test(preview), preview);
+    await p.fill('#g-sup', 2);
     await p.fill('#g-challan', 'DIESEL-1');
     await p.fill('#g-vehicle', 'MH-43-1');
     await p.fill('#g-challan-litres', 510);
@@ -1094,14 +1191,14 @@ const checks = {
     assert.equal(more.length, 0, 'one receipt');
     assert.deepEqual([own.qty, own.unit], [500.5, 'L']);
 
-    // The gate receives part of the order, without a price.
+    // The gate receives part of the order, at its rate.
     const gate = await b.login('Gatekeeper');
     await gate.fill('#g-po', poItem.id);
-    assert.equal(await gate.ev(`document.querySelector('#g-litres').value`), '900', 'what is still to come');
+    assert.equal(await gate.ev(`document.querySelector('#g-litres').value`), '', 'nobody measured yet');
+    await gate.fill('#g-challan-litres', 400);
     await gate.fill('#g-litres', 400);
     await gate.fill('#g-challan', 'DIESEL-PO');
     await gate.fill('#g-vehicle', 'MH-43-2');
-    assert.ok(!/₹/.test(await gate.text(MAIN)));
     await gate.mouse('#g-confirm-btn');
     await saved(gate, 'sent to QC');
     assert.equal((await boss.api('/purchase-orders')).orders.find((o) => o.id === poId).items[0].under_qc_qty, 400);
@@ -1126,8 +1223,7 @@ const checks = {
     // On a batch it is fuel: a cost, but no weight.
     await p.go('/production?line=Line+2');
     assert.ok(!(await p.ev(`[...document.querySelectorAll('.inp-mat')].some((x) => x.value === 'Diesel')`)), 'no diesel row to start with');
-    await p.fill('#b-grade', 'PMB 40');
-    await p.fill('#b-bit-qty', 1);
+    for (const [sel, v] of [['#b-grade', 'PMB 40'], ['#b-bit-temp', 170], ['#b-blend-temp', 180], ['#b-mix-time', 90], ['#b-bit-qty', 1]]) await p.fill(sel, v);
     await p.fill('.inp-qty', 40);
     const share = () => p.text('#auto-pct-label');
     const cost = () => p.text('#cost-total');
@@ -1384,6 +1480,7 @@ const checks = {
   async 'Broken connection: nothing reaches the server, a slow save, and figures that cannot be refreshed'() {
     const p = await b.login('Manager');
     await p.go('/purchases/receipts');
+    await p.fill('#g-sup', 1);
     await p.fill('#g-challan', 'NET-10');
     await p.fill('#g-vehicle', 'V');
     await p.network('off');

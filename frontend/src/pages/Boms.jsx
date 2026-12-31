@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { MATERIALS, addDays, materialInfo } from '../../../shared/plant.js';
 import { del, post, useAction, useApi } from '../api.js';
-import { formatINR, formatNum, formatQty, num, today } from '../format.js';
+import { formatINR, formatNum, exactQty, formatQty, num, today } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
 import { useSession } from '../session.js';
 import { Badge, ConfirmModal, EmptyRow, Field, Loaded, toast } from '../ui.jsx';
+import { PickList, cleanName } from './setupWindows.jsx';
 
 const HOME = '/purchases/bom';
 
@@ -42,8 +43,8 @@ function BomList({ data: { boms, suppliers }, reload }) {
                   <td>{b.name}{b.description && <div className="page-subtitle">{b.description}</div>}</td>
                   <td>{b.product_name || '—'}<div className="page-subtitle">{b.line}</div></td>
                   <td className="num">{formatNum(b.output_qty, 2)} MT</td>
-                  <td>{b.components.map((c) => <span key={c.id} className="comp-chip">{c.material} {formatQty(c.qty, c.unit)}{c.scrap_pct > 0 && ` · ${formatNum(c.scrap_pct, 1)}% scrap`}</span>)}</td>
-                  <td className="num"><strong>{formatINR(b.costPerMt)}</strong></td>
+                  <td>{b.components.map((c) => <span key={c.id} className="comp-chip">{c.material} {exactQty(c.qty, c.unit)}{c.scrap_pct > 0 && ` · ${formatNum(c.scrap_pct, 1)}% scrap`}</span>)}</td>
+                  <td className="num"><strong>{formatINR(b.costPerMt)}</strong>{b.missingRates.length > 0 && <div className="page-subtitle">without {b.missingRates.join(', ')}: no rate yet</div>}</td>
                   <td className="row-actions">
                     <button type="button" className="btn btn-outline btn-sm" onClick={() => navigate(`${HOME}/${b.id}`)}>Edit</button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setArchiving(b)}>Archive</button>
@@ -105,13 +106,13 @@ function Planner({ boms, suppliers }) {
   const setRow = (material, change) => setPlan((p) => ({ ...p, rows: p.rows.map((r) => (r.material === material ? { ...r, ...change } : r)) }));
   const setTypedFor = (material, change) => setTyped({ ...typed, [material]: { ...typed[material], ...change } });
   const rateOf = (r) => typed[r.material]?.rate ?? String(r.rate);
-  const supplierOf = (r) => typed[r.material]?.supplierId ?? r.supplierId ?? suppliers[0]?.id;
+  const supplierOf = (r) => [typed[r.material]?.supplierId, r.supplierId].find((id) => suppliers.some((s) => s.id === Number(id))) ?? '';
   const costOf = (r) => num(r.qty) * num(rateOf(r));
   const picked = plan.rows.filter((r) => r.purchasable && r.picked && num(r.qty) > 0);
 
   const create = () => run(async () => {
     const created = await post('/purchase-orders', {
-      lines: plan.rows.filter((r) => r.purchasable && r.picked).map((r) => ({ material: r.material, qty: num(r.qty), rate: num(rateOf(r)), supplierId: Number(supplierOf(r)) })),
+      lines: picked.map((r) => ({ material: r.material, qty: num(r.qty), rate: num(rateOf(r)), supplierId: Number(supplierOf(r)) })),
       meta: {
         expectedDate: neededBy, source: 'BOM plan',
         notes: `BOM plan: ${lines.map((l) => `${formatNum(l.qty, 1)} MT ${boms.find((b) => b.id === l.bomId).grade}`).join(' + ')}`
@@ -172,7 +173,8 @@ function Planner({ boms, suppliers }) {
                   <td className="num"><input type="number" className="req-rate compact" min="0" step="0.01" aria-label={`Rate of ${r.material}`} value={rateOf(r)} onChange={(e) => setTypedFor(r.material, { rate: e.target.value })} /></td>
                   <td>
                     <select className="req-sup compact" aria-label={`Supplier of ${r.material}`} value={supplierOf(r)} onChange={(e) => setTypedFor(r.material, { supplierId: e.target.value })}>
-                      {suppliers.map((s) => <option key={s.id} value={s.id}>{s.code}</option>)}
+                      <option value="">Select</option>
+                      {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   </td>
                   <td className="num req-cost">{formatINR(costOf(r))}</td>
@@ -210,7 +212,7 @@ export function BomEditor() {
         if (id !== 'new' && !existing) {
           return <div className="card"><p>That bill of materials no longer exists.</p><button type="button" className="btn btn-outline" onClick={() => navigate(HOME)}>Back to the list</button></div>;
         }
-        return <BomForm key={id} data={data} existing={existing} />;
+        return <BomForm key={id} data={data} refresh={q.refresh} existing={existing} />;
       }}
     </Loaded>
   );
@@ -218,7 +220,7 @@ export function BomEditor() {
 
 const BLANK = { material: '', qty: '1', scrapPct: '0' };
 
-function BomForm({ data: { products, rates, nextBomNo }, existing }) {
+function BomForm({ data: { products, rates, nextBomNo }, refresh, existing }) {
   const navigate = useNavigate();
   const [bomNo] = useState(existing ? existing.bom_no : nextBomNo);
   const [form, setForm] = useState({
@@ -232,7 +234,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
   const [busy, run] = useAction({ once: true, onError: (err) => setError(err.message) });
   const bind = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
   const setComponent = (i, change) => setComponents(components.map((c, n) => (n === i ? { ...c, ...change } : c)));
-  const costOf = (c) => (c.material ? num(c.qty) * (1 + num(c.scrapPct) / 100) * rates[c.material] : 0);
+  const costOf = (c) => (c.material ? num(c.qty) * (1 + num(c.scrapPct) / 100) * (rates[c.material] || 0) : 0);
   const cost = components.reduce((s, c) => s + costOf(c), 0);
   const back = () => navigate(HOME);
 
@@ -269,10 +271,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
           </div>
           <div className="zoho-row">
             <label htmlFor="bom-product" className="req">Item to Produce</label>
-            <select id="bom-product" {...bind('productId')}>
-              <option value="">Select an item to produce</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+            <PickList kind="product" id="bom-product" blank="Select an item to produce" value={form.productId} options={products.map((p) => [p.id, p.name])} refresh={refresh} onPick={(productId) => setForm({ ...form, productId })} />
           </div>
           <div className="zoho-row">
             <label htmlFor="bom-qty" className="req">Quantity</label>
@@ -297,10 +296,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
                 <tr key={i}>
                   <td className="row-num">{i + 1}</td>
                   <td>
-                    <select className="bc-mat" aria-label="Component" value={c.material} onChange={(e) => setComponent(i, { material: e.target.value })}>
-                      <option value="">Select or add a component</option>
-                      {MATERIALS.map((m) => <option key={m.name}>{m.name}</option>)}
-                    </select>
+                    <PickList kind="material" className="bc-mat" aria-label="Component" blank="Select or add a component" value={c.material} options={MATERIALS.map((m) => [m.name, m.name])} nameOf={(f) => cleanName(f.name)} refresh={refresh} onPick={(material) => setComponent(i, { material })} />
                   </td>
                   <td className="num"><input type="number" className="bc-qty" min="0" step="0.01" aria-label="Quantity" value={c.qty} onChange={(e) => setComponent(i, { qty: e.target.value })} /></td>
                   <td className="num"><div className="input-suffix"><input type="number" className="bc-scrap" min="0" max="50" step="0.1" aria-label="Scrap percentage" value={c.scrapPct} onChange={(e) => setComponent(i, { scrapPct: e.target.value })} /><span>%</span></div></td>
@@ -323,7 +319,7 @@ function BomForm({ data: { products, rates, nextBomNo }, existing }) {
 
         <div className="form-footer">
           <button type="submit" className="btn btn-primary" disabled={busy}>Save</button>
-          <button type="button" className="btn btn-outline" onClick={back}>Cancel</button>
+          <button type="button" className="btn btn-outline" onClick={() => { kept.clear(); back(); }}>Cancel</button>
         </div>
       </form>
     </div>

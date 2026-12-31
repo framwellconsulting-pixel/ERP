@@ -62,7 +62,8 @@ export function Challans({ s, params }) {
   const [busy, send] = useSend(done);
   const { challans, summary } = ctx;
   const filter = filterFrom(params, CHALLAN_FILTERS);
-  const toInvoice = challans.filter((d) => ['Dispatched', 'Delivered'].includes(d.status));
+  const inDraft = (d) => d.invoice_status === 'Draft'; // a draft bills nothing yet
+  const toInvoice = challans.filter((d) => ['Dispatched', 'Delivered'].includes(d.status) || (d.status === 'Invoiced' && inDraft(d)));
   const count = (status) => challans.filter((d) => d.status === status).length;
 
   const row = (d) => {
@@ -75,7 +76,7 @@ export function Challans({ s, params }) {
         <td>{d.vehicle_no || '—'}{d.driver && <Sub>{d.driver}</Sub>}</td>
         <td><Items items={d.items} /></td>
         <td className="num">{formatINR(d.total)}</td>
-        <td><Status status={d.status} />{d.invoice_no && <Sub>→ {d.invoice_no}</Sub>}</td>
+        <td><Status status={d.status} />{d.invoice_no && <Sub>→ {d.invoice_no}{inDraft(d) && ', still a draft'}</Sub>}</td>
         <td className="row-actions">
           {d.status === 'Draft' && <RowButton tone="primary" disabled={busy} onClick={() => (d.vehicle_no ? set('Dispatched', 'dispatched (stock deducted)') : open(<DispatchWindow s={s} challan={d} />))}>Dispatch</RowButton>}
           {d.status === 'Dispatched' && <RowButton disabled={busy} onClick={() => set('Delivered', 'marked delivered')}>Mark delivered</RowButton>}

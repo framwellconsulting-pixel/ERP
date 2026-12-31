@@ -5,7 +5,7 @@ import { get, post, whenSignedOut } from './api.js';
 import { setSender, tellBack, useConnection, whenBack } from './connection.js';
 import { clockTime } from './format.js';
 import { forgetKept } from './kept.jsx';
-import { SessionContext, canOpen, homePage, isManager, seesPurchasePrices } from './session.js';
+import { SessionContext, canOpen, homePage, isManager, hasAllPurchases } from './session.js';
 import { PageFault, Toasts, toast } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import { PAGES } from './pages/index.js';
@@ -102,7 +102,9 @@ function Shell({ user, demo, onSignOut }) {
   }, [refreshCounts]);
 
   // What the screens remember starts empty for every login and after a reset, so nothing leaks to the next user.
-  const session = useMemo(() => ({ user, memory: {}, refreshCounts, resets }), [user, refreshCounts, resets]);
+  // The same person signing in again keeps it.
+  const memory = useMemo(() => ({}), [user.email, resets]);
+  const session = useMemo(() => ({ user, memory, refreshCounts, resets }), [user, memory, refreshCounts, resets]);
 
   const leave = async () => {
     try { await post('/logout'); } catch (err) { toast(`You are still signed in. ${err.message}`, 'error'); return; }
@@ -155,7 +157,7 @@ function Shell({ user, demo, onSignOut }) {
               {MENU.filter(([id]) => canOpen(user, id)).map(([id, icon, label]) => (
                 <button key={id} type="button" data-page={id} className={`nav-item ${id === page ? 'active' : ''}`} aria-current={id === page ? 'page' : undefined} onClick={() => navigate(`/${id}`)}>
                   <span className="nav-icon">{icon}</span>
-                  <span>{id === 'purchases' && !seesPurchasePrices(user) ? 'Goods Receipts' : label}</span>
+                  <span>{id === 'purchases' && !hasAllPurchases(user) ? 'Goods Receipts' : label}</span>
                   {id === 'qc' && waiting > 0 && <span className="nav-count" title="Waiting for QC">{waiting}</span>}
                 </button>
               ))}

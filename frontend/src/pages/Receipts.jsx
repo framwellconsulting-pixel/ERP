@@ -5,12 +5,12 @@ import { BITUMEN, MATERIALS, isInLitres, loadText, lotNumber, materialInfo, ownQ
 import { del, post, url, useAction, useApi } from '../api.js';
 import { exactQty, formatINR, formatMoney, formatNum, mtDecimals, nowStamp, num } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
-import { isManager, seesPurchasePrices, useSession } from '../session.js';
+import { isManager, useSession } from '../session.js';
 import { isLow } from './plantParts.jsx';
+import { PickList, cleanName } from './setupWindows.jsx';
 import { Badge, Field, FormModal, Loaded, Progress, percentOf, toast, useForm } from '../ui.jsx';
 import { CorrectionNote, LockedEntry } from './corrections.jsx';
 
-const DEFAULT_TARE_KG = 12400;
 const HOME = '/purchases/receipts';
 
 const text = (value) => (value === null || value === undefined ? '' : String(value));
@@ -26,36 +26,27 @@ export default function Receipts() {
     <Loaded q={q}>
       {(data) => (data.draft?.reopened_by && !isManager(user)
         ? <LockedEntry draft={data.draft} onNew={() => navigate(HOME)} />
-        : <Receipt key={q.version} data={data} poItemId={params.get('po')} />)}
+        : <Receipt key={q.version} data={data} refresh={q.refresh} poItemId={params.get('po')} />)}
     </Loaded>
   );
 }
 
 // Changing the material resets its rate.
 function withMaterial(form, material, { purchaseRates }) {
-  // The gate gets no rates from the server and enters none. The last rate paid to a supplier, before freight and tax: those are entered separately.
-  return { ...form, material, rate: text(purchaseRates?.[material] || '') };
+  // The last rate paid to a supplier, before freight and tax: those are entered separately.
+  return { ...form, material, rate: text(purchaseRates[material] || '') };
 }
 
 // The automatic remark goes when the PO line goes; a remark someone typed stays.
 const withoutPoRemark = (form) => (/^Against PO-[\d-]+$/.test(form.remarks.trim()) ? { ...form, remarks: '' } : form);
 
-// Fills in what is still to come on a PO line, in the fields its material uses.
-function expected(form, item, pending) {
-  if (isInLitres(item.material)) return { litres: String(Number(pending.toFixed(3))), challanLitres: String(Number(pending.toFixed(3))) };
-  const pendingMt = item.unit === 'MT' ? pending : pending / 1000;
-  const tareKg = form.tareKg === '' ? String(DEFAULT_TARE_KG) : form.tareKg;
-  return { tareKg, challanQty: String(Number(pendingMt.toFixed(3))), grossKg: String(Math.round(num(tareKg) + pendingMt * 1000)) };
-}
-
+// Never fills in a quantity: what arrived is read off the challan and the weighbridge.
 function withPoLine(form, poItemId, data) {
   const item = data.openPoItems.find((it) => String(it.id) === String(poItemId));
   const next = { ...withoutPoRemark(form), poItemId: item ? String(item.id) : '' };
   if (!item) return next;
-  const pending = Math.max(0, item.qty - item.received_qty - item.under_qc_qty);
   return {
     ...withMaterial(next, item.material, data),
-    ...expected(next, item, pending),
     supplierId: data.suppliers.some((s) => s.id === item.supplier_id) ? String(item.supplier_id) : next.supplierId,
     rate: text(item.rate),
     remarks: `Against ${item.po_no}`
@@ -63,9 +54,9 @@ function withPoLine(form, poItemId, data) {
 }
 
 function startForm(data, poItemId) {
-  const { draft, suppliers, openPoItems } = data;
+  const { draft, openPoItems } = data;
   const blank = withMaterial({
-    supplierId: text(suppliers[0]?.id), challanNo: '', vehicleNo: '', poItemId: '', challanQty: '', grossKg: '', tareKg: '', challanLitres: '', litres: '',
+    supplierId: '', challanNo: '', vehicleNo: '', poItemId: '', challanQty: '', grossKg: '', tareKg: '', challanLitres: '', litres: '',
     freight: '0', tax: '0', remarks: ''
   }, draft ? draft.material : BITUMEN, data);
   if (!draft) return poItemId ? withPoLine(blank, poItemId, data) : blank;
@@ -82,9 +73,8 @@ function startForm(data, poItemId) {
   };
 }
 
-function Receipt({ data, poItemId }) {
+function Receipt({ data, refresh, poItemId }) {
   const { user } = useSession();
-  const costs = seesPurchasePrices(user);
   const navigate = useNavigate();
   const { suppliers, receivingTanks, recentReceipts, drafts, draft, nextGrnNo, openPoItems } = data;
   const [form, setForm] = useState(() => startForm(data, poItemId));
@@ -128,7 +118,7 @@ function Receipt({ data, poItemId }) {
       isConfirm, draftId: draft?.id ?? null, material: form.material, supplierId: Number(form.supplierId),
       challanNo: form.challanNo.trim(), vehicleNo: form.vehicleNo.trim(),
       ...(inLitres ? { litres: num(form.litres), challanLitres: num(form.challanLitres) } : { challanQty, grossKg: num(form.grossKg), tareKg: num(form.tareKg) }),
-      ...(costs && { rate: num(form.rate), freight: num(form.freight), tax: num(form.tax) }),
+      rate: num(form.rate), freight: num(form.freight), tax: num(form.tax),
       remarks: form.remarks.trim(),
       poItemId: form.poItemId ? Number(form.poItemId) : null
     });
@@ -175,10 +165,10 @@ function Receipt({ data, poItemId }) {
               </div>
               <div className="form-grid-3" style={gap}>
                 <Field label="Material">
-                  <select id="g-mat" required value={form.material} onChange={(e) => changeMaterial(e.target.value)}>{MATERIALS.filter((m) => m.purchasable).map((m) => <option key={m.name}>{m.name}</option>)}</select>
+                  <PickList kind="material" id="g-mat" required value={form.material} options={MATERIALS.filter((m) => m.purchasable).map((m) => [m.name, m.name])} nameOf={(f) => cleanName(f.name)} refresh={refresh} onPick={changeMaterial} />
                 </Field>
                 <Field label="Supplier">
-                  <select id="g-sup" required {...bind('supplierId')}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                  <PickList kind="supplier" id="g-sup" required value={form.supplierId} options={suppliers.map((s) => [s.id, s.name])} refresh={refresh} onPick={(supplierId) => setForm({ ...form, supplierId })} />
                 </Field>
                 <Field label="Challan / invoice no."><input type="text" id="g-challan" maxLength={40} placeholder="Type or scan" required {...bind('challanNo')} /></Field>
               </div>
@@ -214,7 +204,7 @@ function Receipt({ data, poItemId }) {
               {warning && <div className="form-warning">{warning}</div>}
             </div>
 
-            {costs && <div className="form-section">
+            <div className="form-section">
               <h3 className="section-title">Cost</h3>
               <div className="form-grid-3">
                 <Field label={`Rate (₹ per ${unit})`}><input type="number" id="g-rate" step="0.01" min="0" required {...bind('rate')} /></Field>
@@ -224,7 +214,7 @@ function Receipt({ data, poItemId }) {
               <div className="form-grid-2" style={gap}>
                 <Field label="Landed cost per unit (auto)"><input type="text" id="g-landed" value={`${formatINR(landed)} / ${unit}`} readOnly /></Field>
               </div>
-            </div>}
+            </div>
 
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-outline" id="g-draft-btn" data-once disabled={busy} onClick={() => save(false)}>Save draft</button>
@@ -291,7 +281,7 @@ function Receipt({ data, poItemId }) {
   );
 }
 
-// The gate enters no costs, so the server fills in the last known rate. The real cost is entered here.
+// The cost entered on the receipt can be put right here, for example when the supplier's bill comes.
 // Saving does not load the page again, so a receipt being typed next to it stays.
 function ReceiptCosts({ receipts }) {
   const [list, setList] = useState(receipts);

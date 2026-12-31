@@ -144,3 +144,43 @@ test('with two finished tanks, a return can go into both, and is refused when bo
   giveBack();
   assert.deepEqual(levels(), [10, 8]);
 });
+
+test('deleting: what no entry uses goes, what is used or not empty stays', async () => {
+  const { DB } = await initializedEnv();
+  const before = [DB.getTanks(), DB.getProducts(), DB.getSuppliers(), DB.materialNames()];
+  const { tankId } = DB.saveTank({ name: 'T', category: 'polymer', capacity: 5, reorderPct: 0 });
+  const { productId } = DB.saveProduct({ line: 'Line 1', name: 'P', grade: 'G', rate: '', hsn: '' });
+  const { supplierId } = DB.saveSupplier({ name: 'S', code: '' });
+  const { materialId } = DB.saveMaterial({ name: 'M', tank: 'chemical' });
+  DB.deleteTank(tankId); DB.deleteProduct(productId); DB.deleteSupplier(supplierId); DB.deleteMaterial(materialId);
+  assert.deepEqual([DB.getTanks(), DB.getProducts(), DB.getSuppliers(), DB.materialNames()], before);
+  assert.throws(() => DB.deleteTank(tankId), /not found/);
+  assert.throws(() => DB.deleteMaterial(undefined), /not found/, 'bitumen, water and diesel have no id');
+  assert.throws(() => DB.deleteProduct(rows("SELECT id FROM products WHERE code = 'WATER'")[0].id), /not found/);
+  const [tank] = DB.getTanks();
+  assert.throws(() => DB.deleteTank(tank.id), /still holds/);
+  run('UPDATE tanks SET current_mt = 0 WHERE id = ?', [tank.id]);
+  assert.throws(() => DB.deleteTank(tank.id), /used in entries/);
+  assert.throws(() => DB.deleteProduct(DB.getProducts()[0].id), /used in entries/);
+  assert.throws(() => DB.deleteSupplier(DB.getSuppliers()[0].id), /used in entries/);
+});
+
+test('renaming: a supplier, and a material also in the entries that use it', () => {
+  const { DB } = openEnv(newFile(), { demo: false });
+  const { supplierId } = DB.saveSupplier({ name: 'One', code: 'O' });
+  DB.saveSupplier({ name: 'Two', code: '' });
+  DB.saveSupplier({ id: supplierId, name: 'ONE', code: 'X' });
+  assert.throws(() => DB.saveSupplier({ id: supplierId, name: 'two', code: '' }), /already/);
+  assert.deepEqual(DB.getSuppliers().map((s) => [s.name, s.code]), [['ONE', 'X'], ['Two', 'Two']]);
+  const { materialId: id } = DB.saveMaterial({ name: 'Emulsifer', tank: 'polymer' });
+  DB.saveMaterial({ id, name: 'Emulsifer', tank: 'chemical' });
+  assert.throws(() => DB.saveMaterial({ name: 'Bitumen', tank: 'chemical' }), /already/, 'a name the program knows as tonnes');
+  DB.saveTank({ name: 'Store', category: 'chemical', capacity: 20, reorderPct: 0 });
+  DB.saveReceipt({ isConfirm: true, material: 'Emulsifer', supplierId, challanNo: 'C', vehicleNo: 'V', challanQty: 1, grossKg: 2000, tareKg: 1000, rate: 5, freight: 0, tax: 0, remarks: '' });
+  assert.throws(() => DB.deleteMaterial(id), /used in entries/);
+  assert.throws(() => DB.saveMaterial({ id, name: 'Emulsifer', tank: 'polymer' }), /where it is stored/);
+  DB.saveMaterial({ id, name: 'Emulsifier', tank: 'chemical' });
+  DB.decideQc({ role: 'QC', requestId: DB.getQcRequests().purchase[0].id, decision: 'Approved', remarks: 'ok', fileName: 'a.pdf' });
+  assert.equal(DB.availableStock('Emulsifier'), 1000);
+  assert.deepEqual(rows('SELECT material FROM goods_receipts').map((r) => r.material), ['Emulsifier']);
+});

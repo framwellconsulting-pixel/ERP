@@ -15,7 +15,8 @@ export function getBoms() {
     const components = rows('SELECT * FROM bom_components WHERE bom_id = ? ORDER BY id', [bom.id])
       .map((c) => ({ ...c, rate: latestRate(c.material) }));
     const materialCost = components.reduce((s, c) => s + c.qty * (1 + c.scrap_pct / 100) * c.rate, 0);
-    return { ...bom, components, materialCost, costPerMt: bom.output_qty > 0 ? materialCost / bom.output_qty : 0 };
+    const missingRates = components.filter((c) => !(c.rate > 0) && materialInfo(c.material).purchasable).map((c) => c.material);
+    return { ...bom, components, missingRates, materialCost, costPerMt: bom.output_qty > 0 ? materialCost / bom.output_qty : 0 };
   });
 }
 
@@ -108,6 +109,7 @@ export function planRequirements(planLines) {
     const underQc = round2(underQcSpotQty(m.name));
     const shortfall = round2(Math.max(0, required - available - onOrder - underQc));
     const rate = latestPurchaseRate(m.name);
-    return { ...t, required, purchasable: true, available, onOrder, underQc, shortfall, rate, estCost: round2(shortfall * rate), supplierId: m.supplierId };
+    const last = row("SELECT supplier_id FROM goods_receipts WHERE material = ? AND status = 'Confirmed' AND qc_result = 'Accepted' ORDER BY created_at DESC, id DESC LIMIT 1", [m.name]);
+    return { ...t, required, purchasable: true, available, onOrder, underQc, shortfall, rate, estCost: round2(shortfall * rate), supplierId: m.supplierId ?? last?.supplier_id ?? null };
   });
 }

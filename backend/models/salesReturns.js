@@ -44,6 +44,11 @@ export function createSalesReturn(payload, { seeded = false } = {}) {
     });
     if (!items.length) throw new Error('Enter a return quantity for at least one product.');
 
+    // Credit notes, for example for a rate difference, may have given part of the money back already.
+    const left = round2(inv.subtotal - row('SELECT COALESCE(SUM(subtotal), 0) AS s FROM credit_notes WHERE invoice_id = ?', [inv.id]).s);
+    if (!(left > 0)) throw new Error(`${inv.invoice_no} has already been credited in full.`);
+    const isMore = items.reduce((s, it) => s + lineAmount(it), 0) > left;
+
     const restock = Boolean(payload.restock);
     if (restock) {
       const byCat = {};
@@ -79,7 +84,7 @@ export function createSalesReturn(payload, { seeded = false } = {}) {
     const cn = insertCreditNote({
       customerId: inv.customer_id, invoiceId: inv.id, srId, date,
       reason: `Sales return ${srNo}${reason ? ': ' + reason : ''}`,
-      items, taxState: taxStateOf(withAddresses(inv)), createdAt: payload.createdAt
+      items: isMore ? [{ qty: 1, rate: left }] : items, taxState: taxStateOf(withAddresses(inv)), createdAt: payload.createdAt
     });
     run('UPDATE sales_returns SET credit_note_id = ? WHERE id = ?', [cn.cnId, srId]);
     return { srId, srNo, cnId: cn.cnId, cnNo: cn.cnNo, creditTotal: cn.totals.total };

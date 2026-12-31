@@ -40,17 +40,6 @@ function costsOf({ rate, freight, tax }) {
   };
 }
 
-// The gate enters no costs. What someone else entered on the draft stays while the draft is for the same goods.
-// Otherwise a draft has no rate, and confirming it takes the rate of its PO line, or the last rate paid.
-function costsAtGate(payload, draft) {
-  const sameGoods = draft && draft.material === payload.material && draft.supplier_id === Number(payload.supplierId)
-    && (draft.po_item_id || 0) === Number(payload.poItemId || 0);
-  if (sameGoods && draft.rate > 0) return costsOf({ rate: draft.rate, freight: draft.freight, tax: draft.non_claimable_tax });
-  if (!payload.isConfirm) return costsOf({});
-  const poItem = payload.poItemId ? row('SELECT rate FROM po_items WHERE id = ?', [Number(payload.poItemId)]) : null;
-  return costsOf({ rate: poItem?.rate || latestPurchaseRate(payload.material, Number(payload.supplierId)) });
-}
-
 export function correctReceiptCosts(id, payload) {
   return transaction(() => {
     const grn = row(`${COST_OPEN_SQL} AND g.id = ?`, [Number(id)]);
@@ -105,7 +94,7 @@ export function saveReceipt(payload) {
     // A corrected receipt keeps its day, its lot number, who received it and its purchase order line.
     const corrected = draft?.reopened_by ? draft : null;
     const receivedAt = corrected?.created_at || now;
-    const costs = payload.atGate ? costsAtGate(payload, draft) : costsOf(payload);
+    const costs = costsOf(payload);
     const { rate, freight, tax } = costs;
     const landed = landedRate(payload.material, netMt, costs);
     const challanNo = fieldText(payload.challanNo, 'The challan number', 40);
@@ -128,7 +117,11 @@ export function saveReceipt(payload) {
     const old = draft?.material === payload.material ? draft : {};
 
     const grnNo = draft ? draft.grn_no : nextGrnNo();
-    const lotNo = corrected?.material === payload.material ? corrected.lot_no : lotNumber(payload.material, grnNo, receivedAt);
+    // The number ends in 3 digits of the receipt number, so two receipts can come to the same one, for example around New Year.
+    const isTaken = (no) => row('SELECT 1 AS x FROM raw_material_lots WHERE lot_no = ? UNION SELECT 1 FROM goods_receipts WHERE lot_no = ? AND grn_no != ?', [no, no, grnNo]);
+    const numbered = lotNumber(payload.material, grnNo, receivedAt);
+    let lotNo = corrected?.material === payload.material ? corrected.lot_no : numbered;
+    for (let n = 2; isTaken(lotNo); n += 1) lotNo = `${numbered}-${n}`;
     if (draft) run('DELETE FROM goods_receipts WHERE id = ?', [draft.id]);
 
     // Every confirmed receipt goes to QC; stock and the PO line move only when QC approves it.

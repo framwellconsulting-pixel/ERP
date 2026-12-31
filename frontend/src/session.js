@@ -22,7 +22,7 @@ export function canOpen(user, page) {
 export const homePage = (user) => `/${ROLE_PAGES[user.role]?.[0] || 'overview'}`;
 /** The Manager and the Owner: same rights everywhere. */
 export const isManager = (user) => MANAGERS.includes(user.role);
-/** Rates and amounts on the Purchases pages: everyone there except the gate. */
-export const seesPurchasePrices = (user) => PURCHASE_ROLES.includes(user.role);
+/** All of Purchases. The gate has only the goods receipt, with its cost. */
+export const hasAllPurchases = (user) => PURCHASE_ROLES.includes(user.role);
 /** Costs on the overview, batch details and QC pages, sales figures, and correcting the cost of a receipt. */
 export const seesCosts = (user) => COST_ROLES.includes(user.role);

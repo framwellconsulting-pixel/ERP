@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { MATERIALS, addDays, materialInfo } from '../../../shared/plant.js';
 import { post, useAction } from '../api.js';
-import { formatDate, formatINR, formatLakhs, formatNum, num, today } from '../format.js';
+import { formatDate, formatINR, formatRate, formatLakhs, formatNum, num, today } from '../format.js';
 import { KeptEntry, useKept } from '../kept.jsx';
 import { Badge, Chips, ConfirmModal, EmptyRow, Field, Kpi, Loaded, Modal, Progress, toast } from '../ui.jsx';
+import { isLatePo } from './plantParts.jsx';
+import { PickList, cleanName } from './setupWindows.jsx';
 
 export const isOpen = (po) => ['Open', 'Partially received'].includes(po.status);
 
@@ -30,7 +32,7 @@ export default function PurchaseOrders({ q }) {
     <Loaded q={q}>
       {({ orders, suppliers, rates }) => {
         const open = orders.filter(isOpen);
-        const isLate = (po) => isOpen(po) && Boolean(po.expected_date) && po.expected_date < today();
+        const isLate = (po) => isOpen(po) && isLatePo(po);
         const late = open.filter(isLate);
         const visible = orders.filter((po) => filter === 'all' || isOpen(po) === (filter === 'open'));
         return (
@@ -83,7 +85,7 @@ export default function PurchaseOrders({ q }) {
                 no="Keep order" yes="Cancel purchase order" busy={busy} onNo={() => setCancelling(null)} onYes={cancel}
               />
             )}
-            {adding && <NewOrder suppliers={suppliers} rates={rates} onClose={() => setAdding(false)} />}
+            {adding && <NewOrder suppliers={suppliers} rates={rates} refresh={q.refresh} onClose={() => setAdding(false)} />}
           </>
         );
       }}
@@ -97,7 +99,7 @@ function OrderLine({ it }) {
   return (
     <div className="po-line">
       <div className="po-line-head">
-        <span><strong>{it.material}</strong> · {formatNum(it.qty, dec)} {it.unit} @ {formatINR(it.rate)}</span>
+        <span><strong>{it.material}</strong> · {formatNum(it.qty, dec)} {it.unit} @ {formatRate(it.rate)}</span>
         <span className="page-subtitle">{formatNum(it.received_qty, dec)} received{it.under_qc_qty > 0 && ` · ${formatNum(it.under_qc_qty, dec)} under QC`}</span>
       </div>
       <Progress thin pct={pct} className={pct >= 98 ? 'done' : ''} />
@@ -105,11 +107,11 @@ function OrderLine({ it }) {
   );
 }
 
-function NewOrder({ suppliers, rates, onClose }) {
+function NewOrder({ suppliers, rates, refresh, onClose }) {
   const navigate = useNavigate();
   const materials = MATERIALS.filter((m) => m.purchasable);
   const newLine = (id) => ({ id, material: materials[0].name, qty: '', rate: String(rates[materials[0].name]) });
-  const [supplierId, setSupplierId] = useState(String(suppliers[0]?.id ?? ''));
+  const [supplierId, setSupplierId] = useState('');
   const [expectedDate, setExpectedDate] = useState(addDays(today(), 5));
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState([newLine(1)]);
@@ -140,7 +142,7 @@ function NewOrder({ suppliers, rates, onClose }) {
         <KeptEntry kept={kept} />
         <div className="form-grid-2">
           <Field label="Supplier">
-            <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+            <PickList kind="supplier" id="po-supplier" required value={supplierId} options={suppliers.map((s) => [s.id, s.name])} refresh={refresh} onPick={setSupplierId} />
           </Field>
           <Field label="Expected delivery"><input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} /></Field>
         </div>
@@ -151,9 +153,7 @@ function NewOrder({ suppliers, rates, onClose }) {
               {lines.map((line) => (
                 <tr key={line.id} className="po-row">
                   <td>
-                    <select aria-label="Material" value={line.material} onChange={(e) => setLine(line.id, { material: e.target.value, rate: String(rates[e.target.value]) })}>
-                      {materials.map((m) => <option key={m.name}>{m.name}</option>)}
-                    </select>
+                    <PickList kind="material" className="po-mat" aria-label="Material" value={line.material} options={materials.map((m) => [m.name, m.name])} nameOf={(f) => cleanName(f.name)} refresh={refresh} onPick={(material) => setLine(line.id, { material, rate: String(rates[material] ?? 0) })} />
                   </td>
                   <td><input type="number" className="po-qty" aria-label="Quantity" min="0" step="0.01" placeholder="0" value={line.qty} onChange={(e) => setLine(line.id, { qty: e.target.value })} /></td>
                   <td>{materialInfo(line.material).unit}</td>

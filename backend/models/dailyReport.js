@@ -4,6 +4,7 @@ import { checkDate, dateOffset, materialInfo, nowStamp, ownQty, round2, round3 }
 import { withContainers } from './containers.js';
 import { beingCorrected } from './corrections.js';
 import { getSalesContext } from './sales.js';
+import { otherBitumenMt } from './stock.js';
 
 const add = (list, field) => list.reduce((s, x) => s + (x[field] || 0), 0);
 
@@ -14,7 +15,7 @@ export function getDailyReport(day) {
 
   const batches = rows(
     `SELECT id, batch_no, line, grade, operator_name, bitumen_qty_mt, finished_qty_mt, yield_pct, status FROM production_batches
-      WHERE status != 'Draft' AND substr(created_at, 1, 10) = ? ORDER BY id`, [date]).map((b) => withContainers(b));
+      WHERE status != 'Draft' AND substr(created_at, 1, 10) = ? ORDER BY id`, [date]).map((b) => withContainers({ ...b, bitumen_qty_mt: round3((b.bitumen_qty_mt || 0) + otherBitumenMt(b.id)) }));
   const output = (status) => round3(add(batches.filter((b) => b.status === status), 'finished_qty_mt'));
   const receipts = rows(
     `SELECT g.id, g.grn_no, g.material, g.vehicle_no, g.challan_no, g.net_mt, g.qc_result, s.name AS supplier_name

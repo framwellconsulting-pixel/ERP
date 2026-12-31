@@ -37,7 +37,7 @@ export default function Inventory() {
             </PageHeader>
 
             <div className="grid-4">
-              <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={`across ${tanks.filter((t) => t.category === 'bitumen').length} tanks`} />
+              <Kpi label="Bitumen in stock" value={`${formatNum(bitumenStock(tanks), 1)} MT`} meta={`across ${tanks.filter((t) => ['bitumen', 'bitumen_other'].includes(t.category)).length} tanks`} />
               <Kpi label="Finished goods in stock" value={`${formatNum(finishedMt, 1)} MT`} meta="all lines, QC passed" />
               <Kpi label="Waiting for QC" value={`${formatNum(heldMt, 1)} MT`} tone={heldMt > 0 ? 'text-warning' : ''} meta={`${heldDiesel > 0 ? `and ${formatQty(heldDiesel, 'L')} of diesel · ` : ''}${plural(waitingReceipts, 'receipt')} · ${plural(waitingBatches, 'batch', 'batches')} · not in stock`} />
               <Kpi label="Tanks at reorder level" value={low.length} tone={low.length ? 'text-danger' : ''} meta={low.map((t) => t.name).join(', ') || 'All levels normal'} />
